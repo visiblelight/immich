@@ -26,6 +26,8 @@ export function captureTime(
   }).format(new Date(local));
   const zone = photo.timeZone?.trim();
   const known = validCaptureZone(zone);
+  if (photo.captureStatus === 'recorded')
+    return { label: 'Immich 记录时间', value: `${value}${known ? ' · ' + zone : '（时区未知）'}` };
   if (photo.captureStatus === 'stale')
     return { label: '拍摄时间', value: `${value}（正在更新拍摄时间）` };
   if (photo.captureStatus === 'unknown')

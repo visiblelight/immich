@@ -7,3 +7,5 @@ Natural Earth v5.1.2，10m Admin 0 countries，公共领域。精确来源与 SH
 原创抽象世界轮廓来自本人的 tickoff 原型布局，在 Gallery 生成器内独立维护；不以抽象轮廓进行 GPS 判定，不包含 world-ex 的代码或几何数据。
 
 许可：https://www.naturalearthdata.com/about/terms-of-use/
+
+ADR 0029 的精确位置近岸补充仅在唯一边界（2km，5km 内无其它国家）和附近唯一城镇/州（5km）相互吻合时使用。原始国家数据、严格查询及近似位置判定不变；城市文本本身不能覆盖几何判定。

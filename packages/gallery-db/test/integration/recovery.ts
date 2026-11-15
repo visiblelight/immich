@@ -263,6 +263,8 @@ export async function recovery(
   publicUrl.password = config.passwords.public!;
   const db = createDatabase<unknown>(publicUrl.toString(), 'gallery-public');
   try {
+    // pg_dump does not preserve planner statistics; rebuild them before runtime reads.
+    await restored.query('ANALYZE');
     assert.deepEqual(await snapshot(restored), expected);
     // A restored credential/session snapshot must not revive old browser sessions.
     await restored.query(

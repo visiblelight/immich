@@ -25,6 +25,8 @@ Gallery 是独立的摄影相册与游记展示平台。Immich 集中管理原�
 
 | 文档 | 阅读目的 |
 |---|---|
+| [近岸与时间证据 ADR 0029](decisions/0029-capture-and-coastal-evidence.md) | 稳定钟差、来源记录回退与单图核验（本地候选） |
+| [本轮交付记录](delivery/capture-and-coastal-evidence.md) | 本地验证、生产证据回放与发布边界 |
 | [确认复用 ADR 0028](decisions/0028-capture-confirmation-reuse.md) | 只改 GPS 复用相机时区确认、源时间变化重新核对 |
 | [确认复用与核验交付](delivery/capture-confirmation-reuse.md) | 0018、自动刷新、行程排序、文章照片链接及生产验收 |
 | [更新状态 ADR 0027](decisions/0027-capture-update-state.md) | 后台处理中状态与人工核对区分 |

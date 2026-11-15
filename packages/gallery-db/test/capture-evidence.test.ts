@@ -129,3 +129,32 @@ test('camera-only confirmation determines sorting instant without claiming a loc
   assert.equal(captureTime(local).label,'当地拍摄时间');
   assert.ok(evidenceDate({...local,id:'a',country:'JO'}));
 });
+
+test('stable physical-camera clock drift is distinct from an ambiguous timezone', () => {
+  const cameraKey='a'.repeat(64);
+  const peers=Array.from({length:4},(_,i)=>({...canon,cameraKey,destinationZone:'Asia/Kuala_Lumpur',
+    clock:new Date(Date.parse('2019-01-25T12:00:00Z')+i*86400000).toISOString(),
+    gpsUtc:new Date(Date.parse('2019-01-25T04:05:00Z')+i*86400000+i*1000).toISOString()}));
+  for(const p of peers){
+    const r=analyzeCapture(p,peers);
+    assert.equal(r.status,'verified');assert.equal(r.sourceZone,'UTC+08:00');
+    assert.equal(r.localTakenAt,p.clock,'clock minutes and seconds stay unchanged');
+  }
+  assert.equal(analyzeCapture(peers[0]!).status,'conflict','one exposure cannot relax the limit');
+  assert.equal(analyzeCapture(peers[0]!,[{...peers[1]!,explicitOffset:120},...peers]).status,'conflict','duplicate GPS instants cannot hide contradictory timezone evidence');
+  assert.equal(analyzeCapture(peers[0]!,peers.slice(0,2)).status,'conflict');
+  assert.equal(analyzeCapture(peers[0]!,peers.map(p=>({...p,cameraKey:'b'.repeat(64)}))).status,'conflict');
+  assert.equal(analyzeCapture({...peers[0]!,gpsStatus:'V'},peers).status,'unknown');
+  assert.equal(analyzeCapture({...peers[0]!,gpsPositionMatches:false},peers).status,'unknown');
+  assert.equal(analyzeCapture(peers[0]!,peers.map((p,i)=>i===2?{...p,gpsUtc:'2019-01-27T04:06:00Z'}:p)).status,'conflict','inconsistent drift blocks the cohort');
+  assert.equal(analyzeCapture({...peers[0]!,explicitOffset:120},peers).status,'conflict','explicit contradictory source zone is never replaced');
+  assert.equal(analyzeCapture(peers[0]!,peers.map(p=>({...p,clock:p.clock.replace('2019','2020'),gpsUtc:p.gpsUtc.replace('2019','2020')}))).status,'conflict','other trips do not establish a permanent camera default');
+});
+test('Immich fallback retains its recorded instant and is not presented as camera proof',()=>{
+  const result=analyzeCapture({...canon,clock:'2023-08-14T16:27:22.000Z',dateSource:'immich:recorded',explicitOffset:0,destinationZone:'Asia/Colombo',gpsUtc:null});
+  assert.equal(result.status,'unknown');assert.equal(result.takenAt,'2023-08-14T16:27:22.000Z');
+  assert.equal(result.localTakenAt,'2023-08-14T21:57:22.000Z');
+  const photo={...result,captureStatus:'recorded',id:'photo',country:'LK'};
+  assert.equal(captureTime(photo).label,'Immich 记录时间');
+  assert.equal(evidenceDate(photo),null,'record dates do not create verified travel dates');
+});

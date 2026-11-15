@@ -1,5 +1,6 @@
 /* Operator-only read-only collector. Run inside the existing Immich container, not a Gallery runtime.
  * stdout is a private JSON report; it contains no credentials or source paths. Never writes media/DB. */
+const { createHash } = require('node:crypto');
 const { createRequire } = require('node:module');
 const requireImmich = createRequire(process.cwd() + '/package.json');
 const { ExifTool } = requireImmich('exiftool-vendored');
@@ -66,7 +67,7 @@ async function main() {
     await client.query("SET LOCAL statement_timeout='30s'");
     const requested = (process.env.GALLERY_CAPTURE_ASSETS || '').split(',').filter(Boolean);
     const { rows } = await client.query(
-      `SELECT a.id,a."originalPath" AS original,sidecar.path AS sidecar,e.latitude,e.longitude,${sourceExpression} AS signature
+      `SELECT a.id,a."originalPath" AS original,sidecar.path AS sidecar,e.latitude,e.longitude,a."fileCreatedAt" AS recorded_at,e."timeZone" AS recorded_zone,${sourceExpression} AS signature
       FROM gallery.admin_source_asset s JOIN gallery.photo p ON p.immich_asset_id=s.asset_id
       JOIN public.asset a ON a.id=s.asset_id LEFT JOIN public.asset_exif e ON e."assetId"=a.id
       LEFT JOIN public.asset_file sidecar ON sidecar."assetId"=a.id AND sidecar.type='sidecar' AND NOT sidecar."isEdited"
@@ -94,24 +95,35 @@ async function main() {
         const gpsStatus = media.GPSStatus ?? null;
         const badFix = gpsStatus && !['A', 'Measurement Active', 'Active'].includes(gpsStatus);
         // Invalid embedded coordinates cannot certify a local zone; a different manually supplied location can.
-        const destinationZone =
+        let destinationZone =
           validPosition(row.latitude, row.longitude) && !(badFix && gpsPositionMatches)
             ? (geo.find(row.latitude, row.longitude)[0] ?? null)
             : null;
         const explicitOffset =
           d && d.inferredZone === false && Number.isFinite(d.tzoffsetMinutes) ? d.tzoffsetMinutes : null;
+        // No camera timestamp: preserve the Immich instant, without calling it verified EXIF.
+        const recorded = !d && row.recorded_at instanceof Date && Number.isFinite(row.recorded_at.getTime());
+        if (recorded && !destinationZone && row.recorded_zone) {
+          const fixed=/^(?:UTC|GMT)([+-])(\d{1,2})(?::([0-5]\d))?$/.exec(row.recorded_zone);
+          const offset=fixed ? (Number(fixed[2])*60+Number(fixed[3]||0))*(fixed[1]==='-'?-1:1) : null;
+          if(offset !== null && offset >= -720 && offset <= 840) destinationZone=row.recorded_zone;
+          else try { new Intl.DateTimeFormat('en', {timeZone: row.recorded_zone}); destinationZone = row.recorded_zone; } catch {}
+        }
+        const cameraKey = media.SerialNumber && media.Make && media.Model
+          ? createHash('sha256').update(JSON.stringify([media.Make,media.Model,String(media.SerialNumber)])).digest('hex') : null;
         photos.push({
           assetId: row.id,
           sourceSignature: row.signature,
           evidence: {
-            clock: clock(d),
-            explicitOffset,
-            dateSource: (firstDate(sidecar) ? 'sidecar:' : 'original:') + (selected?.tag || 'none'),
+            clock: recorded ? row.recorded_at.toISOString() : clock(d),
+            explicitOffset: recorded ? 0 : explicitOffset,
+            dateSource: recorded ? 'immich:recorded' : (firstDate(sidecar) ? 'sidecar:' : 'original:') + (selected?.tag || 'none'),
             destinationZone,
             gpsUtc: media.GPSDateTime?.toDateTime?.().toUTC().toISO() ?? null,
             gpsStatus,
             gpsPositionValid,
             gpsPositionMatches,
+            ...(cameraKey ? { cameraKey } : {}),
           },
         });
       } catch {

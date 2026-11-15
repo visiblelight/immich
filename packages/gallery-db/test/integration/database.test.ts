@@ -198,6 +198,7 @@ test('Gallery on real PostgreSQL 14 with actual runtime logins', async (t) => {
           '0016',
           '0017',
           '0018',
+          '0019',
         ]);
         assert.deepEqual(await migrate(migrator), []);
         await assert.rejects(migrate(admin), /require gallery_migrator/);
@@ -434,7 +435,7 @@ test('Gallery on real PostgreSQL 14 with actual runtime logins', async (t) => {
     if (process.env.GALLERY_TEST_FOCUS === 'capture') {
       await admin.query("INSERT INTO gallery.site(id,name) VALUES(1,'Capture test')");
     await t.test('capture evidence, atomic confirmation, stale source, rollback and publication boundaries', async()=>{
-      const captureAssets=[randomUUID(),randomUUID()];
+      const captureAssets=[randomUUID(),randomUUID(),randomUUID()];
       for(const asset of captureAssets)await sourceAsset(asset,ids.owner);
       await album('capture-test',null,'exact',captureAssets);
       await captureTimes(adminDb,publicDb,owner,ids.user,captureAssets,'capture-test');
@@ -1408,7 +1409,7 @@ test('Gallery on real PostgreSQL 14 with actual runtime logins', async (t) => {
       },
     );
     await t.test('capture evidence, atomic confirmation, stale source, rollback and publication boundaries', async()=>{
-      const captureAssets=[randomUUID(),randomUUID()];
+      const captureAssets=[randomUUID(),randomUUID(),randomUUID()];
       for(const asset of captureAssets)await sourceAsset(asset,ids.owner);
       await album('capture-test',null,'exact',captureAssets);
       await captureTimes(adminDb,publicDb,owner,ids.user,captureAssets,'capture-test');

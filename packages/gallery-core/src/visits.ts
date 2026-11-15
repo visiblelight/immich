@@ -19,7 +19,7 @@ export function knownTimeZone(zone: string | null | undefined) {
   return validCaptureZone(zone);
 }
 export function evidenceDate(photo: VisitEvidence) {
-  if (photo.captureStatus && ['suggested','unknown','conflict','stale'].includes(photo.captureStatus)) return null;
+  if (photo.captureStatus && ['suggested','unknown','conflict','stale','recorded'].includes(photo.captureStatus)) return null;
   if (!knownTimeZone(photo.timeZone) || !photo.localTakenAt || !photo.takenAt) return null;
   const time = Date.parse(photo.takenAt),
     local = Date.parse(photo.localTakenAt);

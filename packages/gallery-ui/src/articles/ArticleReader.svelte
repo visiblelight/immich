@@ -147,17 +147,16 @@
       const hash=window.location.hash;
       if(!/^#photo-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(hash))return;
       await tick();if(disposed)return;
+      const photoId=hash.slice(7);
+      // Identity-based deep links open exactly one authorized photo, independent of group indices.
+      const photo=linkedImages.find(image=>image.photoId===photoId) ??
+        articleDisplayImages(document,resolveImage).find(image=>image?.photoId===photoId);
+      if(!photo)return;
       const button=readerElement.querySelector<HTMLButtonElement>(`${hash}[data-article-image]`);
-      if(button){
-        button.scrollIntoView({block:'center',behavior:'instant'});
-        showImage(button);
-      }else{
-        // A cover-only photo is still authorized by this article, even without a body anchor.
-        const photo=linkedImages.find(image=>image.photoId===hash.slice(7));
-        if(!photo)return;
-        linkedImage=photo;current=0;rangeStart=0;rangeEnd=1;
-        if(!dialog.open)dialog.showModal();active=true;
-      }
+      button?.scrollIntoView({block:'center',behavior:'instant'});
+      linkedImage=photo;current=0;rangeStart=0;rangeEnd=1;
+      await tick();if(disposed)return;
+      if(!dialog.open)dialog.showModal();active=true;
     };
     void followPhoto();
     window.addEventListener('hashchange',followPhoto);
@@ -291,7 +290,7 @@
   {#if images[current]}<img src={images[current]!.preview} alt={images[current]!.alt} />{/if}
   {#if focusView}<button class="focus-exit" aria-label="退出全屏欣赏" onclick={() => focusImage(false)}
     ></button>{:else}<div class="viewer-tools">
-      <button
+      {#if !linkedImage}<button
         onclick={() => move(-1)}
         disabled={!images.slice(rangeStart, current).some(Boolean)}
         aria-label="上一张"
@@ -304,6 +303,7 @@
         aria-label="下一张"
         title="下一张"><Icon name="right" /></button
       >
+      {:else}<span>当前照片</span>{/if}
       <button onclick={() => focusImage(true)} aria-label="全屏欣赏" title="全屏欣赏"
         ><Icon name="fullscreen" /></button
       >

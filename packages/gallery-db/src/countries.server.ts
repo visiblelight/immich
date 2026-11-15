@@ -185,7 +185,7 @@ export const getCountryLocator = () =>
     ))());
 
 /** Suggestions only: never changes the strict border lookup or approximate privacy rules. */
-export function createCoastalCountryLocator(data: BoundaryData) {
+export function createCoastalCountryLocator(data: BoundaryData, maxDistanceKm = 1) {
   const polygons = Object.entries(data.regions).flatMap(([country, polygons]) =>
     polygons.map((p) => ({ country, outer: ring(p[0]!) })),
   );
@@ -227,7 +227,7 @@ export function createCoastalCountryLocator(data: BoundaryData) {
       }
     }
     const entry = [...distances.entries()];
-    const result = entry.length === 1 && entry[0]![1] <= 1 ? entry[0]![0] : null;
+    const result = entry.length === 1 && entry[0]![1] <= maxDistanceKm ? entry[0]![0] : null;
     if (cache.size >= 10000) cache.clear();
     cache.set(key, result);
     return result;
@@ -237,4 +237,11 @@ let coastalLocator: Promise<ReturnType<typeof createCoastalCountryLocator>> | un
 export const getCoastalCountryLocator = () =>
   (coastalLocator ??= readFile(new URL('../data/countries-5.1.2.json.gz', import.meta.url)).then((bytes) =>
     createCoastalCountryLocator(JSON.parse(gunzipSync(bytes).toString())),
+  ));
+
+/** Wider geometry gate only; consumers must corroborate city and state before using it. */
+let nearshoreLocator: Promise<ReturnType<typeof createCoastalCountryLocator>> | undefined;
+export const getNearshoreCountryLocator = () =>
+  (nearshoreLocator ??= readFile(new URL('../data/countries-5.1.2.json.gz', import.meta.url)).then(bytes =>
+    createCoastalCountryLocator(JSON.parse(gunzipSync(bytes).toString()), 2),
   ));

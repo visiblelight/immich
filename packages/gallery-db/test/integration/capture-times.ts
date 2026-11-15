@@ -303,10 +303,49 @@ export async function captureTimes(
   assert.equal((await stateOf(sony)).capture_status,'unknown','later GPS changes cannot revive an invalidated time decision');
 
   await requestCaptureRefresh(db,user,{assets:[id]});
+  // Camera grouping metadata may be added without invalidating an existing manual confirmation.
+  const retained=await stateOf(sony);
+  if(retained.capture_status!=='confirmed')await reviewCaptureTimes(db,user,{mode:'manual',sourceZone:'UTC+08:00',items:[await selection(sony)]},true);
+  const confirmedBefore=await stateOf(sony);
+  await importCaptureEvidence(db,{schemaVersion:1,photos:[{assetId:sony,sourceSignature:confirmedBefore.source_signature,evidence:{...confirmedBefore.evidence!,cameraKey:'a'.repeat(64)}}]});
+  const confirmedAfter=await stateOf(sony);
+  assert.equal(confirmedAfter.fingerprint,confirmedBefore.fingerprint);
+  assert.equal(confirmedAfter.correction_version,confirmedBefore.correction_version);
+  assert.equal(confirmedAfter.capture_status,'confirmed');
+  // Source-record fallback flows through the authorized public view, but is not verified EXIF.
+  const sourceBeforeFallback=await snapshot();
+  const fallback={...base,clock:'2023-08-14T16:27:22.000Z',explicitOffset:0,dateSource:'immich:recorded',destinationZone:'Asia/Colombo',gpsUtc:null,gpsStatus:null,gpsPositionValid:false,gpsPositionMatches:false};
+  await importCaptureEvidence(db,{schemaVersion:1,photos:[{assetId:id,sourceSignature:(await selection()).sourceSignature,evidence:fallback}]});
+  const recorded=await stateOf(id);
+  assert.equal(recorded.capture_status,'recorded');
+  await assert.rejects(reviewCaptureTimes(db,user,{mode:'manual',sourceZone:'UTC+08:00',items:[await selection()]},true),/没有相机钟表/);
+  assert.equal(captureReviewState({...recorded,refresh_state:null,refresh_expired:false}),'original');
+  assert.equal(recorded.effective_local_at,'2023-08-14T21:57:22.000Z');
+  const recordPhoto=(await publicCatalog(pub,albumSlug)).active!.photos.find(p=>p.id===fixed.id)!;
+  assert.equal(captureTime(recordPhoto).label,'Immich 记录时间');
+  assert.equal(await snapshot(),sourceBeforeFallback);
+
+  // Partial refresh can use fresh peer evidence; stale peers cannot authorize relaxed clock drift.
+  const cohortItems=[];
+  for(const [i,asset] of assets.slice(0,3).entries())cohortItems.push({assetId:asset,sourceSignature:(await selection(asset)).sourceSignature,evidence:{...base,cameraKey:'b'.repeat(64),
+    clock:new Date(Date.parse('2019-01-25T12:00:00Z')+i*86400000).toISOString(),gpsUtc:new Date(Date.parse('2019-01-25T04:05:00Z')+i*86400000).toISOString()}});
+  const protectedCohort=await snapshot();
+  await importCaptureEvidence(db,{schemaVersion:1,photos:cohortItems.slice(0,2)});
+  assert.equal((await stateOf(id)).capture_status,'conflict');
+  await importCaptureEvidence(db,{schemaVersion:1,photos:cohortItems.slice(2)});
+  assert.equal((await stateOf(assets[2]!)).capture_status,'verified');
+  await importCaptureEvidence(db,{schemaVersion:1,photos:[cohortItems[0]]});
+  assert.equal((await stateOf(id)).capture_status,'verified');
+  assert.equal(await snapshot(),protectedCohort,'cohort interpretation never edits the source');
+  await owner.query(`UPDATE public.asset SET "fileCreatedAt"="fileCreatedAt"+interval '1 second' WHERE id=$1`,[assets[2]]);
+  await importCaptureEvidence(db,{schemaVersion:1,photos:[cohortItems[0]]});
+  assert.equal((await stateOf(id)).capture_status,'conflict','a stale peer cannot prove the source timezone');
+
   await owner.query('UPDATE public.asset SET "isOffline"=true WHERE id=$1', [id]);
   await assert.rejects(requestCaptureRefresh(db,user,{assets:[id]}),/来源/);
   assert.equal((await claimCaptureRefresh(db)).length,0);
   assert.equal((await queue()).state,'failed');
   assert.ok(!(await adminCaptureTimes(db)).photos.some((p) => p.asset_id === id));
   assert.ok(!(await publicCatalog(pub, albumSlug)).active!.photos.some((p) => p.id === fixed.id));
+
 }

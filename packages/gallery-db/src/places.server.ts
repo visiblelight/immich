@@ -12,6 +12,7 @@ import { countries } from '../../gallery-core/src/countries.ts';
 import {
   getCountryLocator,
   getCoastalCountryLocator,
+  getNearshoreCountryLocator,
 } from './countries.server.ts';
 import { getRegionLocator } from './regions.server.ts';
 
@@ -226,11 +227,13 @@ export async function createPlaceResolver(labels: Label[] = []) {
     { places, cells, legacyRegions, visiblePlaces, citySourceRegions },
     locate,
     coastalCountry,
+    nearshoreCountry,
     locateRegion,
   ] = await Promise.all([
     gazetteer(),
     getCountryLocator(),
     getCoastalCountryLocator(),
+    getNearshoreCountryLocator(),
     getRegionLocator(),
   ]);
   const overrides = new Map(labels.map((l) => [l.id, l]));
@@ -334,6 +337,15 @@ export async function createPlaceResolver(labels: Label[] = []) {
         typeof name === 'string' && normalized(name) === normalized(state),
     );
   };
+  // Coastal geometry alone is never enough: require a unique nearby source city and matching state.
+  const corroboratedCoast = (s: Source): string | null => {
+    if (s.location_mode !== 'exact' || s.latitude === null || s.longitude === null || !s.city || !s.state) return null;
+    const country = nearshoreCountry(s.longitude, s.latitude);
+    if (!country || country === 'CN') return null; // Chinese province attribution still needs its own boundary proof.
+    const matching = nearby(s.latitude, s.longitude, country).filter(({place,distance}) => distance <= 5 &&
+      [place.name,place.english,...place.aliases].some(n => normalized(n) === normalized(s.city!)) && matchesState(place,s.state!));
+    return new Set(matching.map(c => c.place.id)).size === 1 ? country : null;
+  };
   const sourceRegion = (s: Source) =>
     s.latitude === null || s.longitude === null
       ? null
@@ -358,7 +370,7 @@ export async function createPlaceResolver(labels: Label[] = []) {
       s.longitude,
       s.latitude,
       s.location_mode === 'approximate',
-    );
+    ) ?? corroboratedCoast(s);
     // Approximate sources must stop at the country: precise GPS, source names and
     // manual province records must not expose an otherwise hidden subdivision.
     if (s.location_mode !== 'exact')
@@ -434,6 +446,7 @@ export async function createPlaceResolver(labels: Label[] = []) {
     return value;
   };
   return {
+    corroboratedCoast,
     get,
     path,
     nearby,
@@ -497,7 +510,7 @@ export async function adminPlaces(db: Db, query = '') {
     for (const p of places) used.add(p.id);
     const strictCountry = r.locate(s.longitude!, s.latitude!);
     const country =
-      strictCountry ?? r.coastalCountry(s.longitude!, s.latitude!);
+      strictCountry ?? r.corroboratedCoast(s) ?? r.coastalCountry(s.longitude!, s.latitude!);
     const manualConfirmed =
       !!s.manual_place && places.at(-1)?.id === r.get(s.manual_place)?.id;
     const regionConflict = r.manualRegionConflict(s);
@@ -653,7 +666,7 @@ export async function savePlace(
         const asset = uuid(item.asset),
           place = r.get(String(input.place ?? ''));
         const s = (
-          await sql<Source>`SELECT asset_id,latitude,longitude FROM gallery.admin_source_asset WHERE asset_id=${asset}::uuid AND EXISTS(SELECT 1 FROM gallery.album_photo WHERE immich_asset_id=${asset}::uuid)`.execute(
+          await sql<Source>`SELECT asset_id,latitude,longitude,city,state,'exact' AS location_mode FROM gallery.admin_source_asset WHERE asset_id=${asset}::uuid AND EXISTS(SELECT 1 FROM gallery.album_photo WHERE immich_asset_id=${asset}::uuid)`.execute(
             trx,
           )
         ).rows[0];
@@ -686,7 +699,7 @@ export async function savePlace(
           ensure(
             place &&
               place.country ===
-                (r.locate(s.longitude!, s.latitude!) ??
+                (r.locate(s.longitude!, s.latitude!) ?? r.corroboratedCoast(s) ??
                   r.coastalCountry(s.longitude!, s.latitude!)),
             '请选择当前国家或经海岸线核对的候选国家内的有效地点。',
           );

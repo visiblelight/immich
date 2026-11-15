@@ -1,5 +1,7 @@
 /** Clock fields are deliberately encoded in UTC; they are not an instant until a source zone is known. */
 export interface CaptureEvidence {
+  /** Opaque digest of make/model/serial; never used as a permanent timezone default. */
+  cameraKey?: string;
   clock: string | null;
   explicitOffset: number | null;
   dateSource: string;
@@ -86,7 +88,36 @@ export function correctedCapture(e: CaptureEvidence, sourceZone: string, destina
     timeZone: destinationZone,
   };
 }
-export function analyzeCapture(e: CaptureEvidence): CaptureResult {
+/** Stable time evidence identity: adding a camera grouping key must not revoke manual decisions. */
+export function captureFingerprintInput(e: CaptureEvidence) {
+  const { cameraKey: _cameraKey, ...timeEvidence } = e;
+  return timeEvidence;
+}
+
+/** Require independent exposures from one physical camera within a bounded seven-day window. */
+export function stableCameraOffset(e: CaptureEvidence, peers: CaptureEvidence[]): number | null {
+  if (!e.cameraKey || !e.clock || !e.destinationZone) return null;
+  const valid = (p: CaptureEvidence) => !!p.clock && !!p.gpsUtc && p.gpsPositionValid && p.gpsPositionMatches &&
+    (!p.gpsStatus || ['A', 'Measurement Active', 'Active'].includes(p.gpsStatus)) &&
+    !p.dateSource.endsWith(':GPSDateTime') && p.dateSource !== 'immich:recorded';
+  if (!valid(e)) return null;
+  const measurements = [...peers, e].filter(p => p.cameraKey === e.cameraKey && valid(p) &&
+    Math.abs(Date.parse(p.clock!) - Date.parse(e.clock!)) <= 3.5 * 86400000).map(p => {
+      const delta = Date.parse(p.clock!) - Date.parse(p.gpsUtc!);
+      const offset = Math.round(delta / 900000) * 15;
+      return { p, offset, drift: (delta - offset * 60000) / 1000 };
+    });
+  const unique = [...new Map(measurements.map(m => [m.p.gpsUtc, m])).values()];
+  if (unique.length < 3) return null;
+  const offset = unique[0]!.offset;
+  if (offset < -720 || offset > 840 || measurements.some(m => m.offset !== offset || Math.abs(m.drift) > 360 ||
+    (m.p.explicitOffset !== null && m.p.explicitOffset !== offset))) return null;
+  const drifts = measurements.map(m => m.drift), times = unique.map(m => Date.parse(m.p.gpsUtc!));
+  if (Math.max(...drifts) - Math.min(...drifts) > 30 || Math.max(...times) - Math.min(...times) < 3600000) return null;
+  return offset;
+}
+
+export function analyzeCapture(e: CaptureEvidence, peers: CaptureEvidence[] = []): CaptureResult {
   const result: CaptureResult = {
     status: 'unknown',
     reason: '缺少拍摄时区及可靠 GPS 时间，请核对相机设置。',
@@ -97,6 +128,11 @@ export function analyzeCapture(e: CaptureEvidence): CaptureResult {
     gpsDifferenceSeconds: null,
   };
   if (!e.clock || !validClock(e.clock)) return { ...result, reason: '没有可用的相机拍摄时间。' };
+  if (e.dateSource === 'immich:recorded') return {
+    ...result, ...correctedCapture(e, 'UTC'),
+    reason: '原文件没有拍摄时间字段，沿用 Immich 的记录时间；不认定为已验证的相机拍摄时间。',
+  };
+  const supportedOffset = stableCameraOffset(e, peers);
   const gps = e.gpsUtc && validClock(e.gpsUtc) ? Date.parse(e.gpsUtc) : null;
   const invalidFix = !!e.gpsStatus && !['A', 'Measurement Active', 'Active'].includes(e.gpsStatus);
   const gpsUsable = gps !== null && !invalidFix && e.gpsPositionValid && e.gpsPositionMatches;
@@ -108,7 +144,7 @@ export function analyzeCapture(e: CaptureEvidence): CaptureResult {
     const sourceZone = offsetZone(e.explicitOffset),
       correction = correctedCapture(e, sourceZone);
     const difference = gpsUsable ? (Date.parse(correction.takenAt) - gps!) / 1000 : null;
-    if (difference !== null && Math.abs(difference) > 120)
+    if (difference !== null && Math.abs(difference) > 120 && supportedOffset !== e.explicitOffset)
       return {
         ...result,
         status: 'conflict',
@@ -138,7 +174,7 @@ export function analyzeCapture(e: CaptureEvidence): CaptureResult {
   const delta = Date.parse(e.clock) - gps!,
     offset = Math.round(delta / 900000) * 15;
   const drift = (delta - offset * 60000) / 1000;
-  if (offset < -720 || offset > 840 || Math.abs(drift) > 120)
+  if (offset < -720 || offset > 840 || Math.abs(drift) > 120 && supportedOffset !== offset)
     return {
       ...result,
       status: 'conflict',
@@ -152,7 +188,9 @@ export function analyzeCapture(e: CaptureEvidence): CaptureResult {
     status: e.destinationZone ? 'verified' : 'suggested',
     sourceZone,
     reason: e.destinationZone
-      ? `GPS 时间、位置与相机钟表一致，已按 ${sourceZone} 自动换算；保留相机记录的秒数。`
+      ? Math.abs(drift) > 120
+        ? `同一机身在相邻拍摄时段的 GPS 证据支持 ${sourceZone}，钟表偏差稳定，已自动换算；保留相机记录的分秒。`
+        : `GPS 时间、位置与相机钟表一致，已按 ${sourceZone} 自动换算；保留相机记录的秒数。`
       : `GPS 时间支持相机使用 ${sourceZone}，但缺少拍摄地点时区，仍需核对。`,
     gpsDifferenceSeconds: drift,
   };

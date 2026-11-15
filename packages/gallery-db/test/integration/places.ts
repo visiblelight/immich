@@ -229,6 +229,10 @@ export async function placesAndFilters(
       `UPDATE public.asset_exif SET latitude=38.780582,longitude=-9.501083,city='Azoia',state='Lisbon' WHERE "assetId"=$1`,
       [asset],
     );
+  const automaticallyMatched=(await adminPlaces(db)).photos.filter(p=>assets.slice(0,2).includes(p.asset_id));
+  assert.ok(automaticallyMatched.every(p=>!p.needsReview && p.places.at(-1)?.id==='city:2271271'));
+  // Without a state the old manual-only coastline workflow must still work.
+  for(const asset of assets.slice(0,2))await owner.query('UPDATE public.asset_exif SET state=NULL WHERE "assetId"=$1',[asset]);
   const coastal = (await adminPlaces(db)).photos.filter((p) =>
     assets.slice(0, 2).includes(p.asset_id),
   );

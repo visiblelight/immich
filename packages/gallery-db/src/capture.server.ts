@@ -6,6 +6,7 @@ import { captureChange, ensure, uuid, type GalleryUser } from '@gallery/core';
 import {reuseCameraZone} from '../../gallery-core/src/capture-reuse.ts';
 import {
   analyzeCapture,
+  captureFingerprintInput,
   correctedCapture,
   validClock,
   validCaptureZone,
@@ -27,7 +28,7 @@ function validateEvidence(raw: unknown): CaptureEvidence {
     e.destinationZone === null || (typeof e.destinationZone === 'string' && e.destinationZone.length <= 80),
     '地点时区无效。',
   );
-  if (e.destinationZone) new Intl.DateTimeFormat('en', { timeZone: e.destinationZone }).format(0);
+  if (e.destinationZone) ensure(validCaptureZone(e.destinationZone), '地点时区无效。');
   ensure(e.gpsUtc === null || validClock(e.gpsUtc), 'GPS 时间无效。');
   ensure(
     e.gpsStatus === null || (typeof e.gpsStatus === 'string' && e.gpsStatus.length <= 50),
@@ -37,6 +38,7 @@ function validateEvidence(raw: unknown): CaptureEvidence {
     typeof e.gpsPositionValid === 'boolean' && typeof e.gpsPositionMatches === 'boolean',
     'GPS 证据无效。',
   );
+  ensure(e.cameraKey === undefined || /^[0-9a-f]{64}$/.test(e.cameraKey), '相机标识无效。');
   return {
     clock: e.clock,
     explicitOffset: e.explicitOffset,
@@ -46,6 +48,7 @@ function validateEvidence(raw: unknown): CaptureEvidence {
     gpsStatus: e.gpsStatus,
     gpsPositionValid: e.gpsPositionValid,
     gpsPositionMatches: e.gpsPositionMatches,
+    ...(e.cameraKey ? { cameraKey: e.cameraKey } : {}),
   };
 }
 /** Maintenance import only, no HTTP endpoint. Uses the regular admin role and never reads Immich tables. */
@@ -65,22 +68,30 @@ export async function importCaptureEvidence(db: Kysely<unknown>, report: unknown
       const match = await sql`SELECT asset_id FROM gallery.capture_refresh WHERE asset_id=${uuid(job.assetId)}::uuid AND token=${uuid(job.token)}::uuid AND state='reading'`.execute(trx);
       if (match.rows.length) currentJobs.add(job.assetId);
     }
+    ensure(new Set(r.photos.map(p => p.assetId)).size === r.photos.length, '证据中不能有重复照片。');
+    const sourceRows = (await sql<{asset_id:string;source_signature:string;source_time_signature:string;evidence:CaptureEvidence|null}>
+      `SELECT s.asset_id,s.source_signature,gallery.capture_source_signature(s.taken_at,s.local_taken_at,NULL,NULL,NULL) AS source_time_signature,
+       CASE WHEN e.source_signature=s.source_signature THEN e.evidence END AS evidence
+       FROM gallery.capture_source_asset s JOIN gallery.photo p ON p.immich_asset_id=s.asset_id
+       LEFT JOIN gallery.capture_evidence e ON e.asset_id=s.asset_id`.execute(trx)).rows;
+    const sources = new Map(sourceRows.map(s => [s.asset_id, s]));
+    const cohort = new Map(sourceRows.filter(s => s.evidence).map(s => [s.asset_id, s.evidence!]));
+    for (const item of r.photos) {
+      const id=uuid(item.assetId);
+      if ((!jobs.length || currentJobs.has(id)) && sources.get(id)?.source_signature === item.sourceSignature)
+        cohort.set(id, validateEvidence(item.evidence));
+    }
+    const peers = [...cohort.values()];
     for (const item of r.photos) {
       const id = uuid(item.assetId),
         evidence = validateEvidence(item.evidence);
       if (jobs.length && !currentJobs.has(id)) continue;
-      const current = (
-        await sql<{
-          source_signature: string; source_time_signature: string;
-        }>`SELECT s.source_signature,gallery.capture_source_signature(s.taken_at,s.local_taken_at,NULL,NULL,NULL) AS source_time_signature FROM gallery.capture_source_asset s JOIN gallery.photo p ON p.immich_asset_id=s.asset_id WHERE s.asset_id=${id}::uuid`.execute(
-          trx,
-        )
-      ).rows[0];
+      const current = sources.get(id);
       if (!current || current.source_signature !== item.sourceSignature) {
         result.stale++;
         continue;
       }
-      const fingerprint = createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
+      const fingerprint = createHash('sha256').update(JSON.stringify(captureFingerprintInput(evidence))).digest('hex');
       const old = (
         await sql<{
           fingerprint: string;
@@ -90,7 +101,7 @@ export async function importCaptureEvidence(db: Kysely<unknown>, report: unknown
           trx,
         )
       ).rows[0];
-      const analysis = analyzeCapture(evidence);
+      const analysis = analyzeCapture(evidence, peers);
       const correction=(await sql<{source_signature:string;evidence_fingerprint:string;source_zone:string|null;mode:string;resolved:Record<string,unknown>;updated_by:string|null}>
         `SELECT source_signature,evidence_fingerprint,source_zone,mode,resolved,updated_by FROM gallery.capture_correction WHERE asset_id=${id}::uuid`.execute(trx)).rows[0];
       const reused=old && correction?.mode==='confirmed' && correction.source_zone &&
@@ -100,7 +111,7 @@ export async function importCaptureEvidence(db: Kysely<unknown>, report: unknown
         ? reuseCameraZone(old.evidence,evidence,correction.source_zone) : null;
 
       accepted.add(id);
-      if (old?.fingerprint === fingerprint && old.source_signature === current.source_signature && isDeepStrictEqual(old.analysis, analysis)) {
+      if (old?.fingerprint === fingerprint && old.source_signature === current.source_signature && isDeepStrictEqual(old.analysis, analysis) && isDeepStrictEqual(old.evidence, evidence)) {
         if(!old.source_time_signature) await sql`UPDATE gallery.capture_evidence SET source_time_signature=${current.source_time_signature} WHERE asset_id=${id}::uuid`.execute(trx);
         result.unchanged++;
         continue;
@@ -159,7 +170,12 @@ export async function adminCaptureTimes(db: Kysely<unknown>) {
       refresh_error: string | null;
       refresh_finished_at: Date | null;
       refresh_expired: boolean;
-    }>`WITH public_links AS MATERIALIZED (
+    }>`WITH manual_visits AS MATERIALIZED (
+      SELECT asset_id,count(*)::int AS total FROM (
+        SELECT asset_id FROM gallery.visit_override_asset
+        UNION ALL SELECT asset_id FROM gallery.region_visit_override_asset
+      ) members GROUP BY asset_id
+    ), public_links AS MATERIALIZED (
       SELECT DISTINCT ON(asset_id) asset_id,album_slug,photo_id,public_path,public_kind FROM (
         SELECT asset_id,album_slug,photo_id,'/albums/'||album_slug||'?photo='||photo_id::text AS public_path,'album'::text AS public_kind,0 AS priority
         FROM gallery.published_photo
@@ -172,12 +188,13 @@ export async function adminCaptureTimes(db: Kysely<unknown>) {
     e.evidence,e.analysis,e.fingerprint,e.version::text,c.version::text AS correction_version,c.mode,c.source_zone AS correction_source_zone,coalesce(s.capture_status='confirmed' AND c.resolved->>'cameraConfirmationReused'='true',false) AS camera_confirmation_reused,e.collected_at,
     job.state AS refresh_state,job.error AS refresh_error,job.finished_at AS refresh_finished_at,
     coalesce((job.state='queued' AND job.requested_at<now()-interval '2 minutes') OR (job.state='reading' AND job.started_at<now()-interval '15 minutes'),false) AS refresh_expired,
-    link.album_slug,link.photo_id,link.public_path,link.public_kind,((SELECT count(*) FROM gallery.visit_override_asset v WHERE v.asset_id=r.asset_id)+(SELECT count(*) FROM gallery.region_visit_override_asset v WHERE v.asset_id=r.asset_id))::int AS manual_visits
+    link.album_slug,link.photo_id,link.public_path,link.public_kind,coalesce(visits.total,0) AS manual_visits
     FROM gallery.capture_source_asset r JOIN gallery.photo p ON p.immich_asset_id=r.asset_id JOIN gallery.admin_source_asset s ON s.asset_id=r.asset_id
     LEFT JOIN gallery.capture_evidence e ON e.asset_id=r.asset_id LEFT JOIN gallery.capture_correction c ON c.asset_id=r.asset_id
     LEFT JOIN gallery.capture_refresh job ON job.asset_id=r.asset_id
       AND NOT coalesce(job.state='failed' AND e.source_signature=r.source_signature AND e.collected_at>job.finished_at,false)
     LEFT JOIN public_links link ON link.asset_id=r.asset_id
+    LEFT JOIN manual_visits visits ON visits.asset_id=r.asset_id
     ORDER BY r.local_taken_at DESC NULLS LAST,r.asset_id`.execute(db)
   ).rows;
   return {
@@ -241,6 +258,7 @@ export async function reviewCaptureTimes(
         '请先采集最新时间证据。',
         409,
       );
+      ensure(mode === 'disable' || row.evidence.dateSource !== 'immich:recorded', '该照片沿用 Immich 记录时间，没有相机钟表可供时区校正。');
       const zone = mode === 'suggestion' ? row.analysis?.sourceZone : sourceZone;
       ensure(mode !== 'suggestion' || row.analysis?.status === 'suggested', '这张照片没有可以确认的建议。');
       ensure(mode === 'disable' || zone, '缺少可确认的相机时区。');

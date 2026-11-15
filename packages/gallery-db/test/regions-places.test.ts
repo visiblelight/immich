@@ -236,3 +236,19 @@ test('Hong Kong city hierarchy and legacy district source names remain compatibl
     ['country:CN'],
   );
 });
+
+test('nearshore locations require a unique nearby city and matching state, respecting privacy',async()=>{
+  const r=await createPlaceResolver();
+  for(const p of [
+    {...source,latitude:2.1786,longitude:102.249952,city:'Malacca',state:'Melaka'},
+    {...source,latitude:2.599635,longitude:101.687828,city:'Taman Sepang Putra',state:'Selangor'},
+  ]){
+    assert.equal(r.locate(p.longitude,p.latitude),null,'strict coastline misses the nearshore point');
+    assert.equal(r.resolve(p).at(-1)?.kind,'city');assert.equal(r.resolve(p)[0]?.country,'MY');
+    assert.deepEqual(r.resolve({...p,state:'wrong province'}),[]);
+    assert.deepEqual(r.resolve({...p,city:null}),[]);
+    assert.deepEqual(r.resolve({...p,location_mode:'hidden'}),[]);
+    assert.deepEqual(r.resolve({...p,location_mode:'approximate'}),[],'source city cannot disclose hidden precise geography');
+    assert.notEqual(r.resolve({...p,latitude:p.latitude-1})[0]?.country,'MY','city text cannot assign distant points to Malaysia');
+  }
+});
