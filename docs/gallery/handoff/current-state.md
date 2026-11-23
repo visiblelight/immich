@@ -1,10 +1,12 @@
 # 当前状态与接续事项
 
-核对时间：2026-11-23，Asia/Shanghai，本轮更新同名城镇本地候选与 Immich 升级预评估；最近生产发布仍为 11-15。未注明新日期的环境/运维现状保留 2026-11-03 的只读检查快照，未重新核验的细节不能当作实时状态；下次接手先重新检查。不要据此启动或覆盖服务。
+核对时间：2026-11-23，Asia/Shanghai，本轮更新同名城镇生产发布与验收；Immich 升级仍只有静态预评估。未注明新日期的环境/运维现状保留 2026-11-03 的只读检查快照，未重新核验的细节不能当作实时状态；下次接手先重新检查。不要据此启动或覆盖服务。
 
-## 2026-11-23 同名城镇本地候选与升级预评估
+## 2026-11-23 同名城镇已发布，Immich 升级仍待验证
 
-本轮地点优化已获本地验收与发布授权，正在进入 CI 发布流程；此段记录上线前状态，生产仍为下述 11-15 版本，完成后另行更新。见[同名城镇交付](../delivery/namesake-places.md)：真实公开图库 704 张回放，7 张补全省州/城镇，其余结果不变。3102 为 `/design/place-namesakes` 只读副本预览，原始本地 Immich 库未启动或迁移，私有预览文件须另行迁移，不能仅克隆仓库复现真实素材。原有 `mise.lock` 保持不动。111 项单元测试、检查与构建通过；完整数据库回归中会员超限请求首次断连，其余子项通过，会员专项重跑 8 项通过并核验 0 schema drift。详情见交付记录。
+用户已授权发布并完成真实线上验收，见[同名城镇交付](../delivery/namesake-places.md)。生产 704 张公开照片逐项比对，7 张补全省州/城镇，其余结果不变；目标相册地点待办归零，城市/省州筛选分别返回 5/7 张。5,300 个原片/衍生文件及 27 张相关数据表指纹一致。前后台 ready，三个 Gallery timer 正常，无数据库迁移，Immich 保持 3.3.3。
+
+本地 3102 仍为 `/design/place-namesakes` 只读副本预览；原始本地 Immich 库未启动或迁移，私有预览文件须另行迁移，不能仅克隆仓库复现真实素材。原有 `mise.lock` 保持不动。111 项单元测试、检查与构建通过；完整数据库回归中会员超限请求首次断连，其余子项通过，会员专项重跑 8 项通过并核验 0 schema drift。CI 的检查、构建、烟测与云自动化测试全部通过。
 
 官方最新稳定版已核对为 v3.4.2；新增 4 个官方数据库迁移、Node/pnpm 与 ML 配置变化。建议单独安排隔离升级验证，当前只完成[静态预评估](../delivery/immich-v3.4.2-assessment.md)，未证明升级兼容或执行升级。
 
@@ -28,14 +30,14 @@
 | upstream | `https://github.com/immich-app/immich.git` |
 | 文档整理前 HEAD | `579f33529`：上次生产验收文档提交；不是本次归档后的 HEAD |
 | 本地升级配置归档 | `abdca3c60`；交接文档在其后的独立提交归档，当前 HEAD 用 `git log -1` 核对 |
-| 生产实际应用提交 | `7ba3dc3b22a93630be71d8bf07835fde73be2e42` |
-| 生产镜像 | `ghcr.io/visiblelight/gallery@sha256:c7db47f7cdf97f1c57c60b9b97bbcc26bf02898ebd5ebff775f91fbd69ba4ae7` |
+| 生产实际应用提交 | `488129657c2d4859b44d21a1ae8ea56e7ef0785f` |
+| 生产镜像 | `ghcr.io/visiblelight/gallery@sha256:49f413ce3feef4c3ee66e0ff1630f772d8efe820257c4bc3451a802160b10f8c` |
 | Immich 基线 | `v3.3.3`，源码 `d2dac658fe1c67e8bbd08aa18200a32e5d45b9e4`；生产版本接口实测 3.3.3 |
 | Gallery 数据库 | 生产迁移 19 项，`0001` 至 `0019` |
 | Node / pnpm | `24.21.0` / `11.27.1`；以后以 `mise.toml`、根 `packageManager` 为准 |
-| 最近完整功能验收 | [2026-11-15 交付记录](../delivery/capture-and-coastal-evidence.md)；[CI 43685000986](https://github.com/visiblelight/immich/actions/runs/43685000986) |
+| 最近功能发布验收 | [2026-11-23 交付记录](../delivery/namesake-places.md)；[CI 45127640621](https://github.com/visiblelight/immich/actions/runs/45127640621) |
 
-文档提交与应用提交不同是正常现象：11-03 两个归档提交均使用 `[skip ci]`，11-07、11-15 功能提交正常触发部署，部署后的验收文档仍用 `[skip ci]`。不要仅按文件扩展名推断 CI 是否会执行，deployment/gallery 下的文档也匹配 workflow。`deployment/gallery/baseline.json` 的 Immich/toolchain 信息可参考，但 `phase`、`productionReady`、早期迁移数量等仍是历史阶段字段，**不能用来判断现在是否已上线**；本轮未修改这个受工具读取的文件。
+文档提交与应用提交不同是正常现象：11-03 两个归档提交均使用 `[skip ci]`，11-07、11-15、11-23 功能提交正常触发部署，部署后的验收文档仍用 `[skip ci]`。不要仅按文件扩展名推断 CI 是否会执行，deployment/gallery 下的文档也匹配 workflow。`deployment/gallery/baseline.json` 的 Immich/toolchain 信息可参考，但 `phase`、`productionReady`、早期迁移数量等仍是历史阶段字段，**不能用来判断现在是否已上线**；本轮未修改这个受工具读取的文件。
 
 11-23 已查询最新稳定版 v3.4.2，仅完成静态预评估，没有升级 Immich；当前基线仍为 v3.3.3。
 
@@ -63,6 +65,8 @@
 服务器还有 Edge、JVS、访问统计和图片检测等服务，本机还有 CVAT；它们不属于普通 Gallery 发布的重启范围。
 
 ## 最新已交付行为
+
+2026-11-23 已交付同名城镇消歧和可靠省州保留，不做持久化回填，不修改 Immich 数据或媒体；具体边界见 ADR 0030，生产证据见本页最新交付链接。
 
 2026-11-15 已交付近岸自动归属、稳定钟差分析、来源记录回退和单图核验，见本文最新交付链接。剩余两张时间依据不足保持人工待办，未自动猜测时区。
 

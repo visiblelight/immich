@@ -26,7 +26,7 @@ Gallery 是独立的摄影相册与游记展示平台。Immich 集中管理原�
 | 文档 | 阅读目的 |
 |---|---|
 | [同名城镇 ADR 0030](decisions/0030-namesake-place-resolution.md) | 同名候选消歧、保留省州与安全降级 |
-| [同名城镇本地交付](delivery/namesake-places.md) | 真实数据回放、本地预览与验证范围 |
+| [同名城镇交付](delivery/namesake-places.md) | 真实数据回放、本地预览与生产验收 |
 | [Immich v3.4.2 预评估](delivery/immich-v3.4.2-assessment.md) | 官方迁移与工具链差异；尚未升级 |
 | [近岸与时间证据 ADR 0029](decisions/0029-capture-and-coastal-evidence.md) | 近岸归属、稳定钟差、来源记录回退与单图核验 |
 | [本轮交付记录](delivery/capture-and-coastal-evidence.md) | 本地验证、生产发布与源数据保护验收 |
