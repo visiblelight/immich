@@ -405,13 +405,46 @@ export async function createPlaceResolver(labels: Label[] = []) {
       ({ place }) =>
         [place.name, place.english, ...place.aliases].some(
           (n) => normalized(n) === name,
-        ),
+        ) &&
+        (!s.state ||
+          get(place.parent)?.kind !== 'region' ||
+          matchesState(place, s.state)),
     );
-    const unique = [
-      ...new Map(candidates.map((c) => [c.place.id, c.place])).values(),
-    ];
-    if (unique.length !== 1) return base;
-    const p = unique[0]!;
+    // Dictionary merges can leave several point records for one identity. Keep
+    // its nearest point; distances must not depend on the order of aliases.
+    const distinct = new Map<string, (typeof candidates)[number]>();
+    for (const candidate of candidates)
+      if (!distinct.has(candidate.place.id))
+        distinct.set(candidate.place.id, candidate);
+    const unique = [...distinct.values()];
+    let selected = unique.length === 1 ? unique[0] : undefined;
+    let fallback = base;
+    if (unique.length > 1 && s.state) {
+      const parents = unique.map(({ place }) => get(place.parent));
+      const parent = parents[0];
+      // Overseas province attribution is corroborated by the source name AND
+      // every nearby namesake, never by a nearest town or source text alone.
+      // China's independently proven province remains authoritative.
+      const sameRegion =
+        parent?.kind === 'region' &&
+        parent.country === country &&
+        parents.every((p) => p?.id === parent.id) &&
+        unique.every(({ place }) => matchesState(place, s.state!));
+      if (sameRegion && (country !== 'CN' || parent.regionCode === regionCode)) {
+        fallback = path(parent.id);
+        const [first, second] = unique;
+        // Only resolve a namesake with a nearby, clearly separated winner.
+        // Comparable candidates retain the agreed province without guessing.
+        if (
+          first!.distance <= 5 &&
+          second!.distance - first!.distance >= 5 &&
+          second!.distance >= first!.distance * 3
+        )
+          selected = first;
+      }
+    }
+    if (!selected) return fallback;
+    const p = selected.place;
     const candidatePath = path(p.id);
     // Cities are populated-place points, not boundaries. Province proof is
     // independent and required even when a source city name matches perfectly.
@@ -514,7 +547,7 @@ export async function adminPlaces(db: Db, query = '') {
     const manualConfirmed =
       !!s.manual_place && places.at(-1)?.id === r.get(s.manual_place)?.id;
     const regionConflict = r.manualRegionConflict(s);
-    const region = places.find((p) => p.regionCode);
+    const region = places.find((p) => p.kind === 'region');
     const regionCode = region?.regionCode ?? null;
     const privacyRestricted =
       country === 'CN' &&

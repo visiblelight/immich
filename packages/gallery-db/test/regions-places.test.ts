@@ -252,3 +252,28 @@ test('nearshore locations require a unique nearby city and matching state, respe
     assert.notEqual(r.resolve({...p,latitude:p.latitude-1})[0]?.country,'MY','city text cannot assign distant points to Malaysia');
   }
 });
+
+test('same-name towns resolve only with source province and a clear nearby winner', async () => {
+  const r = await createPlaceResolver();
+  const pamukkale = { ...source, latitude: 37.92679, longitude: 29.12917, city: 'Pamukkale', state: 'Denizli' };
+  const ids = (s: Parameters<typeof r.resolve>[0]) => r.resolve(s).map(p => p.id);
+  assert.deepEqual(ids(pamukkale), ['country:TR', 'region:317106', 'city:302903']);
+  assert.deepEqual(ids({ ...pamukkale, city: '棉花堡' }), ids(pamukkale));
+  assert.deepEqual(ids({ ...pamukkale, state: null }), ['country:TR'], 'ambiguous city alone cannot prove province');
+  assert.deepEqual(ids({ ...pamukkale, state: 'Istanbul' }), ['country:TR'], 'contradictory source province must not be ignored');
+  assert.deepEqual(ids({ ...pamukkale, city: null }), ['country:TR'], 'no nearest-city inference without a city name');
+  assert.deepEqual(ids({ ...pamukkale, location_mode: 'approximate' }), ['country:TR']);
+  assert.deepEqual(ids({ ...pamukkale, location_mode: 'hidden' }), []);
+  assert.deepEqual(ids({ ...pamukkale, latitude: null, longitude: null }), []);
+  assert.deepEqual(ids({ ...pamukkale, manual_place: 'city:10345315' }), ['country:TR', 'region:317106', 'city:10345315'], 'valid manual decision takes precedence');
+});
+
+test('comparable namesakes retain their corroborated province without selecting a city', async () => {
+  const r = await createPlaceResolver();
+  // Midway between the two Pamukkale populated-place points.
+  const candidates = r.nearby(37.92679, 29.12917, 'TR').filter(c => ['city:302903', 'city:10345315'].includes(c.place.id));
+  assert.equal(candidates.length, 2);
+  const at = { ...source, latitude: 37.855, longitude: 29.105, city: 'Pamukkale', state: 'Denizli' };
+  const result = r.resolve(at);
+  assert.deepEqual(result.map(p => p.id), ['country:TR', 'region:317106']);
+});

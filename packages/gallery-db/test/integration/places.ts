@@ -223,6 +223,23 @@ export async function placesAndFilters(
     }),
     /位置已变化/,
   );
+  // Namesakes are resolved from live source evidence without rewriting it.
+  for (const [index, asset] of assets.slice(0, 2).entries())
+    await owner.query(
+      `UPDATE public.asset_exif SET latitude=$2,longitude=$3,city='Pamukkale',state='Denizli' WHERE "assetId"=$1`,
+      [asset, index ? 37.855 : 37.92679, index ? 29.105 : 29.12917],
+    );
+  const sourceBefore = (await owner.query('SELECT * FROM public.asset_exif WHERE "assetId"=ANY($1::uuid[]) ORDER BY "assetId"', [assets])).rows;
+  const namesakes = (await adminPlaces(db)).photos.filter(p => assets.slice(0, 2).includes(p.asset_id));
+  assert.equal(namesakes.find(p => p.asset_id === assets[0])?.reviewCategory, 'resolved');
+  const ambiguous = namesakes.find(p => p.asset_id === assets[1])!;
+  assert.equal(ambiguous.reviewCategory, 'city');
+  assert.equal(ambiguous.places.at(-1)?.id, 'region:317106');
+  assert.match(ambiguous.reviewReason, /省级地区/);
+  assert.equal(ambiguous.regionName, '代尼兹利省');
+  assert.equal((await publicPhotoFeed(pub, { filters: { place: 'city:302903' } })).photos.filter(p => p.albumId === album).length, 1);
+  assert.equal((await publicPhotoFeed(pub, { filters: { place: 'region:317106' } })).photos.filter(p => p.albumId === album).length, 2);
+  assert.deepEqual((await owner.query('SELECT * FROM public.asset_exif WHERE "assetId"=ANY($1::uuid[]) ORDER BY "assetId"', [assets])).rows, sourceBefore, 'resolving and filtering must not mutate Immich metadata');
   // Synthetic coastal photos reproduce the cape's simplified coastline miss.
   for (const asset of assets.slice(0, 2))
     await owner.query(
