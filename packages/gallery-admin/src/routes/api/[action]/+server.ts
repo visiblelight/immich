@@ -4,6 +4,7 @@ import { GalleryError, ensure, uuid } from '@gallery/core';
 import {
   adminPlaces,
   reviewCaptureTimes,
+  reviewCameraTimezone,
   requestCaptureRefresh,
   savePlace,
   photoLibrary,
@@ -148,6 +149,8 @@ export const POST: RequestHandler = async ({ params, request, locals, cookies, g
     ensure(locals.user, '请先登录。', 401);
     const user = locals.user;
     switch (params.action) {
+      case 'camera-timezone-preview': return json(await reviewCameraTimezone(app.db,user,input));
+      case 'camera-timezone-apply': return json(await reviewCameraTimezone(app.db,user,input,true));
       case 'capture-preview': return json(await reviewCaptureTimes(app.db, user, input));
       case 'capture-refresh': return json(await requestCaptureRefresh(app.db, user, input));
       case 'capture-apply': return json(await reviewCaptureTimes(app.db, user, input, true));

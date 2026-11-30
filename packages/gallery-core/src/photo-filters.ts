@@ -26,7 +26,7 @@ export function photoFilters(input: Partial<PhotoFilters> = {}): PhotoFilters {
   ensure(
     typeof place === 'string' &&
       (!place ||
-        /^(country:[A-Z]{2}|(?:region|city):\d+)$/.test(place) ||
+        /^(country:[A-Z]{2}|(?:region|city):\d+|city:CN-\d{4}|district:CN-\d{6})$/.test(place) ||
         (place.startsWith('region:') && !!regionByCode(place.slice(7)))),
     '地点筛选无效。',
   );

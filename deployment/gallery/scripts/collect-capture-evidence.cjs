@@ -114,6 +114,8 @@ async function main() {
         photos.push({
           assetId: row.id,
           sourceSignature: row.signature,
+          lens: { sourceModel: String(media.LensID ?? media.LensType ?? media.LensSpec ?? media.LensModel ?? ""),
+            explicitModels: [sidecar?.LensModel, sidecar?.Lens, media.LensModel, media.Lens] },
           evidence: {
             clock: recorded ? row.recorded_at.toISOString() : clock(d),
             explicitOffset: recorded ? 0 : explicitOffset,

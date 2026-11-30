@@ -25,5 +25,10 @@ DO $$ BEGIN
   GRANT EXECUTE ON FUNCTION gallery.capture_source_signature(timestamptz,timestamptz,text,double precision,double precision) TO gallery_community;
  END IF;
 END $$;
+DO $$ BEGIN
+ IF to_regprocedure('gallery.resolve_public_lens(jsonb,jsonb)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION gallery.resolve_public_lens(jsonb,jsonb) TO gallery_community;
+ END IF;
+END $$;
 ALTER ROLE gallery_community SET search_path=pg_catalog,gallery;
 ALTER ROLE gallery_community SET statement_timeout='10s';

@@ -14,6 +14,7 @@ import {
   getCoastalCountryLocator,
   getNearshoreCountryLocator,
 } from './countries.server.ts';
+import {chinaDivisions} from './china-divisions.server.ts';
 import { getRegionLocator } from './regions.server.ts';
 
 type Db = Kysely<unknown>;
@@ -28,7 +29,8 @@ export type Place = {
   id: string;
   name: string;
   english: string;
-  kind: 'country' | 'region' | 'city';
+  kind: 'country' | 'region' | 'city' | 'district';
+  administrativeCode?: string;
   country: string;
   parent: string;
   aliases: string[];
@@ -156,6 +158,7 @@ async function gazetteer() {
         p.aliases = [...new Set([...p.aliases, ...label.aliases])];
       }
     }
+    for(const place of (await chinaDivisions()).places) places.set(place.id,place);
     const legacyRegions = new Map<string, string>();
     for (const [id, [, country]] of Object.entries(data.admins)) {
       const code =
@@ -229,12 +232,14 @@ export async function createPlaceResolver(labels: Label[] = []) {
     coastalCountry,
     nearshoreCountry,
     locateRegion,
+    divisions,
   ] = await Promise.all([
     gazetteer(),
     getCountryLocator(),
     getCoastalCountryLocator(),
     getNearshoreCountryLocator(),
     getRegionLocator(),
+    chinaDivisions(),
   ]);
   const overrides = new Map(labels.map((l) => [l.id, l]));
   // Existing GeoNames province URLs/manual records remain valid. Carry label
@@ -258,7 +263,7 @@ export async function createPlaceResolver(labels: Label[] = []) {
     const originalLabel = overrides.get(id);
     id = legacyRegions.get(id) ?? id;
     const visited = new Set<string>();
-    while (overrides.get(id)?.canonical_id && !places.get(id)?.regionCode) {
+    while (overrides.get(id)?.canonical_id && !places.get(id)?.regionCode && !places.get(id)?.administrativeCode) {
       if (visited.has(id)) return null;
       visited.add(id);
       id = overrides.get(id)!.canonical_id!;
@@ -359,7 +364,7 @@ export async function createPlaceResolver(labels: Label[] = []) {
       : null;
     return !!automatic && !!manual && automatic !== manual;
   };
-  const compute = (s: Source): Place[] => {
+  const compute = (s: Source, administrative = true): Place[] => {
     if (
       s.latitude === null ||
       s.longitude === null ||
@@ -399,6 +404,11 @@ export async function createPlaceResolver(labels: Label[] = []) {
       // the province proven by live GPS. Admin review exposes the conflict.
     }
     if (!country) return [];
+    if(administrative && country==='CN' && regionCode){
+      const division=divisions.locate(s.longitude,s.latitude,regionCode);
+      const administrative=division?path(division):[];
+      if(administrative.some(p=>p.regionCode===regionCode))return administrative;
+    }
     if (!s.city) return base;
     const name = normalized(s.city);
     const candidates = nearby(s.latitude, s.longitude, country).filter(
@@ -484,6 +494,7 @@ export async function createPlaceResolver(labels: Label[] = []) {
     path,
     nearby,
     resolve,
+    resolveLegacy: (s:Source)=>compute(s,false),
     all: visiblePlaces,
     sourceRegion,
     matchesState,
@@ -516,7 +527,7 @@ export async function publicPhotoPlaces(db: Db, albumId = '') {
     if (!old || rank(s) > rank(old)) sources.set(s.asset_id, s);
   }
   for (const [id, s] of sources) byAsset.set(id, resolver.resolve(s));
-  return { byPhoto, byAsset, resolver };
+  return { byPhoto, byAsset, resolver, legacyByAsset: new Map([...sources].map(([id,s])=>[id,resolver.resolveLegacy(s).map(p=>p.id)])) };
 }
 export async function adminPlaces(db: Db, query = '') {
   ensure(query.length <= 120, '地点搜索过长。');
@@ -559,7 +570,7 @@ export async function adminPlaces(db: Db, query = '') {
         ? ('country' as const)
         : country === 'CN' && !regionCode
           ? ('region' as const)
-          : manualConfirmed || places.at(-1)?.kind === 'city'
+          : manualConfirmed || ['city','district'].includes(places.at(-1)?.kind??'')
             ? ('resolved' as const)
             : ('city' as const);
     const needsReview = reviewCategory !== 'resolved';
@@ -599,7 +610,7 @@ export async function adminPlaces(db: Db, query = '') {
           : manualConfirmed
             ? '已人工确认'
             : !needsReview
-              ? '已自动匹配到城镇'
+              ? places.at(-1)?.administrativeCode ? '已按 GPS 匹配市县行政边界' : '已自动匹配到城镇'
               : !strictCountry
                 ? country
                   ? '国家边界未匹配，可能是海岸线精度问题；建议需人工确认'
@@ -782,8 +793,8 @@ export async function savePlace(
       );
       if (canonical) {
         ensure(
-          !p.regionCode,
-          '固定省级地区不能合并到其它地区；可以维护名称和别名。',
+          !p.regionCode && !p.administrativeCode,
+          '固定行政地区不能合并到其它地区；可以维护名称和别名。',
         );
         const target = r.get(canonical);
         ensure(

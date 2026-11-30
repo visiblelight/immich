@@ -102,25 +102,25 @@ test('province proof is independent of city names and shares stable photo-filter
   const r = await createPlaceResolver();
   assert.deepEqual(
     r.resolve(source).map((p) => p.id),
-    ['country:CN', 'region:CN-FJ'],
+    ['country:CN', 'region:CN-FJ', 'city:CN-3502', 'district:CN-350203'],
   );
   const city = r.resolve({ ...source, city: 'Xiamen', state: 'Fujian' });
   assert.deepEqual(
     city.map((p) => p.id),
-    ['country:CN', 'region:CN-FJ', 'city:1790645'],
+    ['country:CN', 'region:CN-FJ', 'city:CN-3502', 'district:CN-350203'],
   );
   assert.equal(city[1]!.regionCode, 'CN-FJ');
   assert.deepEqual(
     r
       .resolve({ ...source, city: 'Xiamen', state: 'Guangdong' })
       .map((p) => p.id),
-    ['country:CN', 'region:CN-FJ'],
+    ['country:CN', 'region:CN-FJ', 'city:CN-3502', 'district:CN-350203'],
   );
   assert.deepEqual(
     r
       .resolve({ ...source, city: 'Guangzhou', state: 'Guangdong' })
       .map((p) => p.id),
-    ['country:CN', 'region:CN-FJ'],
+    ['country:CN', 'region:CN-FJ', 'city:CN-3502', 'district:CN-350203'],
   );
   assert.equal(
     r.get('region:1811017')?.id,
@@ -148,7 +148,7 @@ test('manual province is supported without city, conflicts never override proven
   );
   assert.deepEqual(
     r.resolve({ ...source, manual_place: 'city:1809858' }).map((p) => p.id),
-    ['country:CN', 'region:CN-FJ'],
+    ['country:CN', 'region:CN-FJ', 'city:CN-3502', 'district:CN-350203'],
   );
   for (const mode of ['approximate', 'hidden']) {
     const places = r.resolve({
@@ -202,7 +202,7 @@ test('province label customization and legacy URLs cannot merge geographic ident
   assert.equal(r.get('region:CN-FJ')?.name, '福建省');
   assert.equal(r.get('region:1811017')?.id, 'region:CN-FJ');
   assert.ok(r.get('region:CN-FJ')?.aliases.includes('闽'));
-  assert.equal(r.resolve(source).at(-1)?.regionCode, 'CN-FJ');
+  assert.equal(r.resolve(source).find(p=>p.kind==='region')?.regionCode, 'CN-FJ');
 });
 
 test('Hong Kong city hierarchy and legacy district source names remain compatible', async () => {

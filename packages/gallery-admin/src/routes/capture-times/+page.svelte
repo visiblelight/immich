@@ -2,6 +2,7 @@
   import {invalidateAll} from '$app/navigation';
   import {tick, onMount} from 'svelte';
   import MapAdminFrame from '$lib/MapAdminFrame.svelte';
+  import CameraDefaults from '$lib/CameraDefaults.svelte';
   import CaptureReviewFields from '$lib/CaptureReviewFields.svelte';
   import CaptureChanges from '$lib/CaptureChanges.svelte';
   import {createCaptureMonitor} from '$lib/capture-monitor';
@@ -14,7 +15,7 @@
   type Change=ReturnType<typeof captureChange>&{assetId:string;filename:string;manualVisits:number};
   let destinations=$state<Record<string,string>>({});
   let preview=$state<Change[]>([]),payload=$state<Record<string,unknown>|null>(null);
-  let waiting=$state<string[]>([]);
+  let waiting=$state<string[]>([]),defaultsOpen=$state(false);
   let photoPreview=$state<Row|null>(null),photoDialog=$state<HTMLDialogElement>();
   async function previewPhoto(p:Row){photoPreview=p;await tick();photoDialog!.showModal();}
   let submissionFailures=$state<Record<string,string>>({});
@@ -25,7 +26,7 @@
   const pending=(p:Row)=>stateFor(p)==='review';
   const updating=$derived(data.photos.filter(processing).length);
   const updateFailed=$derived(data.photos.filter(p=>stateFor(p)==='failed').length);
-  const labels:Record<string,string>={legacy:'尚未核对',verified:'自动核对',confirmed:'已确认',suggested:'待确认建议',unknown:'缺少依据',conflict:'证据冲突',stale:'来源已变化'};
+  const labels:Record<string,string>={legacy:'尚未核对',verified:'自动核对',defaulted:'按相机默认时区',confirmed:'已确认',suggested:'待确认建议',unknown:'缺少依据',conflict:'证据冲突',stale:'来源已变化'};
   const visible=$derived(data.photos.filter(p=>(filter==='all'||(filter==='updating'?['updating','failed'].includes(stateFor(p)):filter==='original'?stateFor(p)==='original':stateFor(p)===filter))&&[p.filename,p.model,p.time_zone,p.evidence?.destinationZone].filter(Boolean).join(' ').toLowerCase().includes(query.toLowerCase())));
   const chosen=$derived(data.photos.filter(p=>selected.includes(p.asset_id)));
   const rows=$derived(visible.slice((page-1)*40,page*40));
@@ -66,7 +67,7 @@
   onMount(()=>{
     const monitor=createCaptureMonitor({
       rows:()=>data.photos,
-      blocked:()=>busy||!!dialog?.open||!!photoDialog?.open||document.visibilityState!=='visible',
+      blocked:()=>busy||defaultsOpen||!!dialog?.open||!!photoDialog?.open||document.visibilityState!=='visible',
       refresh:invalidateAll,
       enqueue:async assets=>{await api('refresh',{assets});},
       refreshed:()=>{if(refreshFailed){message='连接已恢复，列表已自动更新。';failed=false;refreshFailed=false;}reportFinished();},
@@ -117,6 +118,7 @@
   <section class="map-admin capture-manager">
     <h1>拍摄时间</h1>
     <p>时间或位置变化后自动更新，只有依据不足或冲突时才需人工核对。没有拍摄地点时保留相机时间，校正仅在 Gallery 生效。</p>
+    <CameraDefaults cameras={data.cameras} bind:editing={defaultsOpen} />
     <div class="tabs" aria-label="时间核对筛选">
       {#each [['review','待核对'],['updating','更新状态'],['confirmed','已确认'],['original','原始时间'],['legacy','未采集 / 已停用'],['all','全部']] as [id,label]}
         <button class:active={filter===id} onclick={()=>changeFilter(id!)}>{label}{id==='review'?' '+data.photos.filter(pending).length:id==='updating'&&updating+updateFailed?' '+(updating+updateFailed):''}</button>
@@ -131,7 +133,7 @@
       <tbody>{#each rows as p(p.asset_id)}<tr>
         <td><input type="checkbox" aria-label={'选择 '+p.filename} checked={selected.includes(p.asset_id)} onchange={e=>toggle(p,e.currentTarget.checked)} /></td>
         <td><button class="photo-thumb" aria-label={'核验照片：'+p.filename} onclick={()=>previewPhoto(p)}><img src={'/media/source/'+p.asset_id+'?variant=thumbnail'} alt="" loading="lazy" /></button><strong>{p.filename}</strong><small>{p.model??'相机未知'}</small>{#if p.public_path}<a href={data.publicOrigin+p.public_path} target="_blank" rel="noreferrer">{p.public_kind==='article'?'在文章中查看照片':'查看照片'} ↗</a>{:else}<a href={'/photos?q='+encodeURIComponent(p.filename)} target="_blank" rel="noreferrer">后台查看 ↗</a><small>尚无公开入口</small>{/if}<small>{statusLabel(p)}</small></td>
-        <td><time>{clock(p.effective_local_at)}</time><small>{currentCaption(p)}</small>{#if ['verified','confirmed'].includes(p.capture_status)&&!p.effective_zone}<small>拍摄地时区未知，保留相机时间</small>{/if}<details><summary>原始记录</summary><small>Immich 时刻（UTC）：{clock(p.taken_at)}</small><small>Immich 本地字段：{clock(p.local_taken_at)} · {p.time_zone??'未知'}</small><small>{p.evidence?.dateSource==='immich:recorded'?'Immich 记录（UTC）':'相机'}：{clock(p.evidence?.clock)}</small><small>GPS UTC：{clock(p.evidence?.gpsUtc)}</small><small>GPS 定位：{p.evidence?.gpsStatus?['A','Measurement Active','Active'].includes(p.evidence.gpsStatus)?'有效':'无效':'未记录状态'}</small></details></td>
+        <td><time>{clock(p.effective_local_at)}</time><small>{currentCaption(p)}</small>{#if ['unknown','suggested','conflict'].includes(p.capture_status)}<small>拍摄地时区：{p.destination_candidate??'未知'} · 相机时区未确认</small>{/if}{#if ['verified','confirmed'].includes(p.capture_status)&&!p.effective_zone}<small>拍摄地时区未知，保留相机时间</small>{/if}<details><summary>原始记录</summary><small>Immich 时刻（UTC）：{clock(p.taken_at)}</small><small>Immich 本地字段：{clock(p.local_taken_at)} · {p.time_zone??'未知'}</small><small>{p.evidence?.dateSource==='immich:recorded'?'Immich 记录（UTC）':'相机'}：{clock(p.evidence?.clock)}</small><small>GPS UTC：{clock(p.evidence?.gpsUtc)}</small><small>GPS 定位：{p.evidence?.gpsStatus?['A','Measurement Active','Active'].includes(p.evidence.gpsStatus)?'有效':'无效':'未记录状态'}</small></details></td>
         <td>{#if processing(p)}<p>正在更新拍摄时间，完成后会自动更新列表，无需人工确认。</p>{:else if stateFor(p)==='failed'}<p>本次更新未完成，已有时间记录保留。请重新读取后查看结果。</p>{:else if p.capture_status==='recorded'}<p>{p.analysis?.reason}</p>{:else if stateFor(p)==='original'}<p>未记录拍摄地点，保留相机原始时间，拍摄地时区未知。</p>{:else if p.capture_status==='confirmed'}<p>{p.camera_confirmation_reused?'已复用原来确认的相机时区':'已按你确认的相机时区'} {p.confirmed_source_zone}。{p.effective_zone?'已按拍摄地点换算当地时间。':'拍摄地点未知，保留相机时间。'}</p>{:else if p.analysis}<strong>{p.analysis.status==='suggested'?clock(p.analysis.localTakenAt):''}</strong><small>{p.analysis.status==='suggested'?p.analysis.timeZone??'地点时区未知':''}</small><p>{p.analysis.reason}</p>{#if p.analysis.gpsDifferenceSeconds!==null}<small>相机与 GPS 校验差：{p.analysis.gpsDifferenceSeconds.toFixed(1)} 秒</small>{/if}{:else}<p>尚未读取时间信息，可点击重新读取。</p>{/if}
           <div class="read-state"><button class="text-action" disabled={busy||captureIsReading(p)} onclick={()=>reread([p.asset_id])}>{captureIsReading(p)?p.refresh_state==='queued'?'等待读取…':'正在读取…':p.refresh_state==='failed'||p.refresh_expired?'重试读取':'重新读取'}</button>
           <span role="status">{#if p.refresh_expired}读取暂未完成，可以重试。{:else if p.refresh_state==='failed'}{p.refresh_error}{:else if processing(p)}完成后自动更新{:else if p.refresh_state==='completed'&&p.refresh_finished_at}已读取 · {new Date(p.refresh_finished_at).toLocaleTimeString('zh-CN',{hourCycle:'h23'})}{/if}</span></div>

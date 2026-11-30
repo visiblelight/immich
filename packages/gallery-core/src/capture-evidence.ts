@@ -1,6 +1,6 @@
 /** Clock fields are deliberately encoded in UTC; they are not an instant until a source zone is known. */
 export interface CaptureEvidence {
-  /** Opaque digest of make/model/serial; never used as a permanent timezone default. */
+  /** Opaque physical-camera digest. A default requires a separate explicit administrator setting. */
   cameraKey?: string;
   clock: string | null;
   explicitOffset: number | null;
@@ -12,13 +12,26 @@ export interface CaptureEvidence {
   gpsPositionMatches: boolean;
 }
 export interface CaptureResult {
-  status: 'verified' | 'suggested' | 'unknown' | 'conflict';
+  status: 'verified' | 'suggested' | 'unknown' | 'conflict' | 'defaulted';
   reason: string;
   sourceZone: string | null;
   takenAt: string | null;
   localTakenAt: string | null;
   timeZone: string | null;
   gpsDifferenceSeconds: number | null;
+}
+
+/** User-configured fallback, never evidence that the camera actually recorded an offset. */
+export function analyzeWithCameraDefault(e: CaptureEvidence, peers: CaptureEvidence[], zone: string | null): CaptureResult {
+  const result = analyzeCapture(e, peers);
+  if (!zone || !e.cameraKey || result.status !== 'unknown' || !e.clock || e.explicitOffset !== null ||
+      e.gpsUtc !== null || e.dateSource === 'immich:recorded' || e.dateSource.endsWith(':GPSDateTime')) return result;
+  try {
+    return {...result, ...correctedCapture(e, zone), status: 'defaulted', sourceZone: zone,
+      reason: `按你设置的相机默认时区 ${zone} 解释；${e.destinationZone ? '已换算为拍摄地时间' : '缺少拍摄地点，保留相机钟表时间'}。`};
+  } catch {
+    return {...result, status: 'conflict', reason: '相机默认时区无法唯一解释此时刻，请单独确认明确的 UTC 偏移。'};
+  }
 }
 export function validClock(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value))

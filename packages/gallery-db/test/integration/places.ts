@@ -421,8 +421,8 @@ export async function placesAndFilters(
   assert.equal(regionPhoto.regionCode, 'CN-FJ');
   assert.equal(
     regionPhoto.reviewCategory,
-    'city',
-    'missing city does not mean missing province',
+    'resolved',
+    'administrative boundaries resolve the city and county without source town text',
   );
   assert.equal(regionPhoto.regionCandidates.length, 34);
   assert.equal(
@@ -438,6 +438,11 @@ export async function placesAndFilters(
     1,
     'legacy province filter redirects',
   );
+  await owner.query('UPDATE public.asset_exif SET city=$2,state=$3 WHERE "assetId"=$1',[assets[2],'Xiamen','Fujian']);
+  const oldCity=r.resolveLegacy({asset_id:assets[2]!,latitude:24.5,longitude:118.12,city:'Xiamen',state:'Fujian',manual_place:null,location_mode:'exact'}).at(-1)!;
+  assert.equal(oldCity.kind,'city');
+  for(const place of [oldCity.id,'city:CN-3502','district:CN-350203'])
+    assert.equal((await publicPhotoFeed(pub,{filters:{place}})).photos.filter(p=>p.albumId===album).length,1,'legacy city and new administrative links retain the photo');
   await savePlace(db, user, {
     asset: assets[2],
     latitude: regionPhoto.latitude,

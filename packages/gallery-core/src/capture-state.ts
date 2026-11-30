@@ -15,7 +15,7 @@ export function captureReviewState(photo: CaptureStateInput) {
   if (captureIsReading(photo)) return 'updating';
   if (photo.refresh_expired || photo.refresh_state === 'failed') return 'failed';
   if (photo.capture_status === 'stale') return 'updating';
-  if (['verified', 'confirmed'].includes(photo.capture_status)) return 'confirmed';
+  if (['verified', 'confirmed', 'defaulted'].includes(photo.capture_status)) return 'confirmed';
   if (photo.capture_status === 'recorded') return 'original';
   if (photo.capture_status === 'legacy') return 'legacy';
   if (!photo.has_location && photo.evidence?.clock && photo.capture_status !== 'conflict') return 'original';

@@ -3,9 +3,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { finishCaptureRefresh, type CaptureJob } from './capture-refresh.server.ts';
 import { sql, type Kysely } from 'kysely';
 import { captureChange, ensure, uuid, type GalleryUser } from '@gallery/core';
+import {resolveLensEvidence} from '../../gallery-core/src/camera-metadata.ts';
 import {reuseCameraZone} from '../../gallery-core/src/capture-reuse.ts';
 import {
   analyzeCapture,
+  analyzeWithCameraDefault,
   captureFingerprintInput,
   correctedCapture,
   validClock,
@@ -55,7 +57,7 @@ function validateEvidence(raw: unknown): CaptureEvidence {
 export async function importCaptureEvidence(db: Kysely<unknown>, report: unknown, jobs: CaptureJob[] = []) {
   const r = report as {
     schemaVersion: number;
-    photos: { assetId: string; sourceSignature: string; evidence: unknown }[];
+    photos: { assetId: string; sourceSignature: string; evidence: unknown; lens?: unknown }[];
   };
   ensure(r?.schemaVersion === 1 && Array.isArray(r.photos) && r.photos.length <= 100000, '证据文件无效。');
   const result = { imported: 0, unchanged: 0, stale: 0 };
@@ -82,6 +84,7 @@ export async function importCaptureEvidence(db: Kysely<unknown>, report: unknown
         cohort.set(id, validateEvidence(item.evidence));
     }
     const peers = [...cohort.values()];
+    const defaults = new Map((await sql<{camera_key:string;source_zone:string|null}>`SELECT camera_key,source_zone FROM gallery.camera_timezone`.execute(trx)).rows.map(r=>[r.camera_key,r.source_zone]));
     for (const item of r.photos) {
       const id = uuid(item.assetId),
         evidence = validateEvidence(item.evidence);
@@ -96,12 +99,13 @@ export async function importCaptureEvidence(db: Kysely<unknown>, report: unknown
         await sql<{
           fingerprint: string;
           source_signature: string;
-          analysis: CaptureResult; evidence: CaptureEvidence; source_time_signature: string|null;
-        }>`SELECT fingerprint,source_signature,analysis,evidence,source_time_signature FROM gallery.capture_evidence WHERE asset_id=${id}::uuid`.execute(
+          lens_evidence: ReturnType<typeof resolveLensEvidence>; analysis: CaptureResult; evidence: CaptureEvidence; source_time_signature: string|null;
+        }>`SELECT fingerprint,source_signature,analysis,evidence,source_time_signature,lens_evidence FROM gallery.capture_evidence WHERE asset_id=${id}::uuid`.execute(
           trx,
         )
       ).rows[0];
-      const analysis = analyzeCapture(evidence, peers);
+
+      const lens = item.lens === undefined ? old?.lens_evidence ?? null : resolveLensEvidence(item.lens);
       const correction=(await sql<{source_signature:string;evidence_fingerprint:string;source_zone:string|null;mode:string;resolved:Record<string,unknown>;updated_by:string|null}>
         `SELECT source_signature,evidence_fingerprint,source_zone,mode,resolved,updated_by FROM gallery.capture_correction WHERE asset_id=${id}::uuid`.execute(trx)).rows[0];
       const reused=old && correction?.mode==='confirmed' && correction.source_zone &&
@@ -110,14 +114,15 @@ export async function importCaptureEvidence(db: Kysely<unknown>, report: unknown
         (correction.source_signature!==current.source_signature || correction.evidence_fingerprint!==fingerprint)
         ? reuseCameraZone(old.evidence,evidence,correction.source_zone) : null;
 
+      const analysis = analyzeWithCameraDefault(evidence, peers, correction ? null : defaults.get(evidence.cameraKey ?? '') ?? null);
       accepted.add(id);
-      if (old?.fingerprint === fingerprint && old.source_signature === current.source_signature && isDeepStrictEqual(old.analysis, analysis) && isDeepStrictEqual(old.evidence, evidence)) {
+      if (old?.fingerprint === fingerprint && old.source_signature === current.source_signature && isDeepStrictEqual(old.analysis, analysis) && isDeepStrictEqual(old.evidence, evidence) && isDeepStrictEqual(old.lens_evidence, lens)) {
         if(!old.source_time_signature) await sql`UPDATE gallery.capture_evidence SET source_time_signature=${current.source_time_signature} WHERE asset_id=${id}::uuid`.execute(trx);
         result.unchanged++;
         continue;
       }
-      await sql`INSERT INTO gallery.capture_evidence(asset_id,source_signature,source_time_signature,fingerprint,evidence,analysis) VALUES(${id}::uuid,${current.source_signature},${current.source_time_signature},${fingerprint},${JSON.stringify(evidence)}::jsonb,${JSON.stringify(analysis)}::jsonb)
-      ON CONFLICT(asset_id) DO UPDATE SET source_signature=excluded.source_signature,source_time_signature=excluded.source_time_signature,fingerprint=excluded.fingerprint,evidence=excluded.evidence,analysis=excluded.analysis,version=gallery.capture_evidence.version+1,collected_at=now()`.execute(
+      await sql`INSERT INTO gallery.capture_evidence(asset_id,source_signature,source_time_signature,fingerprint,evidence,analysis,lens_evidence) VALUES(${id}::uuid,${current.source_signature},${current.source_time_signature},${fingerprint},${JSON.stringify(evidence)}::jsonb,${JSON.stringify(analysis)}::jsonb,${JSON.stringify(lens)}::jsonb)
+      ON CONFLICT(asset_id) DO UPDATE SET source_signature=excluded.source_signature,source_time_signature=excluded.source_time_signature,fingerprint=excluded.fingerprint,evidence=excluded.evidence,analysis=excluded.analysis,lens_evidence=excluded.lens_evidence,version=gallery.capture_evidence.version+1,collected_at=now()`.execute(
         trx,
       );
       await sql`INSERT INTO gallery.audit_event(id,action,target_type,target_id,details) VALUES(${randomUUID()}::uuid,'capture.collect','photo',${id},${JSON.stringify({ fingerprint, previous: old?.fingerprint ?? null, status: analysis.status })}::jsonb)`.execute(
@@ -197,7 +202,10 @@ export async function adminCaptureTimes(db: Kysely<unknown>) {
     LEFT JOIN manual_visits visits ON visits.asset_id=r.asset_id
     ORDER BY r.local_taken_at DESC NULLS LAST,r.asset_id`.execute(db)
   ).rows;
+  const defaults=(await sql<{camera_key:string;source_zone:string|null;version:string}>`SELECT camera_key,source_zone,version::text FROM gallery.camera_timezone`.execute(db)).rows;
+  const cameras=[...new Set(rows.map(r=>r.evidence?.cameraKey).filter((k):k is string=>!!k))].map(key=>({key,model:rows.find(r=>r.evidence?.cameraKey===key)?.model??'相机',count:rows.filter(r=>r.evidence?.cameraKey===key).length,zone:defaults.find(d=>d.camera_key===key)?.source_zone??null,version:defaults.find(d=>d.camera_key===key)?.version??'0'}));
   return {
+    cameras,
     photos: rows.map(({latitude, longitude, correction_source_zone, ...r}) => ({
       ...r,
       has_location: latitude !== null && longitude !== null && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 && (latitude !== 0 || longitude !== 0),
@@ -207,7 +215,7 @@ export async function adminCaptureTimes(db: Kysely<unknown>) {
         (latitude !== 0 || longitude !== 0) && r.time_zone?.includes('/') && validCaptureZone(r.time_zone) ? r.time_zone : null
       ),
       destination_candidate_source: r.evidence?.destinationZone ? '已核对的位置' : 'Immich 地点记录（需确认）',
-      confirmed_source_zone: r.capture_status === 'confirmed' ? correction_source_zone : r.capture_status === 'verified' ? r.analysis?.sourceZone ?? null : null,
+      confirmed_source_zone: r.capture_status === 'confirmed' ? correction_source_zone : ['verified','defaulted'].includes(r.capture_status) ? r.analysis?.sourceZone ?? null : null,
       taken_at: r.taken_at?.toISOString() ?? null,
       local_taken_at: r.local_taken_at?.toISOString() ?? null,
       effective_taken_at: r.effective_taken_at?.toISOString() ?? null,

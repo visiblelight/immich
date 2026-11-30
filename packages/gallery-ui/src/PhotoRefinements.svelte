@@ -371,7 +371,7 @@
         >
           <span class="option-name"
             >{place.name}<span class="place-kind"
-              >{place.kind === 'country' ? '国家' : place.kind === 'region' ? '省州' : '城市'}</span
+              >{place.kind === 'country' ? '国家' : place.kind === 'region' ? '省州' : place.kind === 'district' ? '区县' : '城市'}</span
             ></span
           >
           <span class="count">{place.count}</span><span class="check"

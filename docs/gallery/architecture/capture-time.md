@@ -1,6 +1,6 @@
 # 拍摄时间证据与校正数据字典
 
-对应迁移：0016、0017、0018、0019（本地候选）；确认范围：[ADR 0024](../decisions/0024-capture-time-evidence.md)、[ADR 0025](../decisions/0025-capture-auto-refresh.md)、[ADR 0028](../decisions/0028-capture-confirmation-reuse.md)。不修改 Immich schema、数据或媒体，也不向发布快照复制 GPS。
+对应迁移：0016–0019 已发布，0020 为本地候选；确认范围：[ADR 0024](../decisions/0024-capture-time-evidence.md)、[ADR 0025](../decisions/0025-capture-auto-refresh.md)、[ADR 0028](../decisions/0028-capture-confirmation-reuse.md)、[ADR 0031](../decisions/0031-camera-metadata-and-china-divisions.md)。不修改 Immich schema、数据或媒体，也不向发布快照复制 GPS。
 
 ## 表
 
@@ -13,7 +13,8 @@
 | source_time_signature | text nullable | 0018 新增；仅来源 taken_at、local_taken_at 的 MD5 变化标识，不含位置。NULL 表示尚无可验证的历史时间基线 |
 | fingerprint | text | 规范化时间证据 JSON 的 SHA256；可选 cameraKey 不参与 |
 | evidence | jsonb | 相机钟表 clock、显式偏移 explicitOffset（分钟）、日期字段来源 dateSource、地点历史时区 destinationZone、GPS UTC 和定位有效性/匹配布尔值，以及可选机身摘要 cameraKey；不存经纬度、原始序列号或文件路径 |
-| analysis | jsonb | verified/suggested/unknown/conflict、原因、建议源时区、UTC 时刻、当地钟表及 GPS 校验差 |
+| analysis | jsonb | verified/suggested/unknown/conflict/defaulted、原因、建议源时区、UTC 时刻、当地钟表及 GPS 校验差；defaulted 为 0020 新增 |
+| lens_evidence | jsonb nullable | 0020 新增；明确文本唯一支持的 sourceModel/resolvedModel，不参与时间 fingerprint，不包含原片路径 |
 | version | bigint | 每次有效证据变化递增，默认 1 |
 | collected_at | timestamptz | 最近证据变化的采集时刻；相同输入不更新 |
 
@@ -50,7 +51,7 @@
 ## 视图、权限和一致性
 
 - `capture_source_asset` 保留原 `admin_source_asset` 的来源白名单、资源状态和两种衍生图检查，返回未校正的时间及 source_signature。只有 admin/view_owner 可读。
-- `admin_source_asset` 原列顺序保留；时间三列改为有效结果，追加 capture_status/source_signature。采集 verified、人工 confirmed 或 0019 明确标记的 recorded 记录使用相应有效时刻；suggested/unknown/conflict 使用相机钟表展示，清空地点时区，排序时暂保留 Immich 原 UTC；stale 自动停止使用旧结果。
+- `admin_source_asset` 原列顺序保留；时间三列改为有效结果，追加 capture_status/source_signature。采集 verified、人工 confirmed 或 0019 明确标记的 recorded 记录使用相应有效时刻。0020 新增有效相机默认值 defaulted；suggested/unknown/conflict 使用相机钟表展示，保留独立地点时区但不声称它已换算，排序暂保留 Immich 原 UTC；stale 自动停止使用旧结果。0019 及以前此类未知结果会清空地点时区。
 - `article_source_photo` 和 `published_photo` 继续执行现有公开继承、快照成员、来源范围、照片隐藏、坐标公开精度规则，追加 capture_status。前台只得到有效时间和状态，不得到完整时间证据。
 - 公共展示、按拍摄时间排序、年月过滤、自动行程推断从同一视图读有效值；未确认的当地日期不用于已知日期的自动行程。人工国家/省级行程显式日期不被时间操作修改。
 - 两张新表：admin SELECT/INSERT/UPDATE，view_owner SELECT；public/community 无表权限。纯计算签名函数不读表，可由视图调用者执行，不是 SECURITY DEFINER。
@@ -83,12 +84,30 @@
 
 后台照片链接优先取 published_photo，相册不可见但文章公开时由 published_article_photo 与 published_article 生成文章内照片锚点；没有公开资格的照片仅提供后台核验入口。文章渲染仅为已授权的图片生成稳定 photo ID 锚点，并支持定位后打开看图器；封面照片可从同一已授权图片映射中打开。链接不授予任何额外公开权限。
 
-## 0019 与稳定钟差（2026-11-15 本地候选）
+## 0019 与稳定钟差（2026-11-15 已发布）
 
 迁移 `0019_capture_recorded_time.sql` 只重建 `admin_source_asset` 的有效时间投影，保留列顺序、security barrier、来源资格、发布及访问权限；无新表和 Immich 变更。有效时间的 LATERAL 投影保留 `OFFSET 0` 优化边界，按来源行计算一次，避免发布视图层层展开重复编译 CASE。
 
-`capture_evidence.evidence.cameraKey` 为可选的机身摘要，只用于限时、多照片 GPS 交叉验证，不包含原始序列号。其加入/变化不参与 fingerprint；证据 JSON 变化仍更新 version，人工确认原绑定保留。规则细节见 ADR 0029。分组依据从当前来源签名仍匹配的 Gallery 证据和本次有效读取合成，过期请求不参与。相同证据的自动分析会随背景全量扫描重新计算。
+`capture_evidence.evidence.cameraKey` 为可选的机身摘要，不包含原始序列号；0019 用于限时、多照片 GPS 交叉验证，0020 还可绑定管理员明确设置的默认时区。其加入/变化不参与 fingerprint；证据 JSON 变化仍更新 version，人工确认原绑定保留。规则细节见 ADR 0029、0031。分组依据从当前来源签名仍匹配的 Gallery 证据和本次有效读取合成，过期请求不参与。相同证据的自动分析会随背景全量扫描重新计算。
 
 `dateSource='immich:recorded'` 表示文件时间字段缺失时的来源记录回退。clock 此时携带源 UTC 记录、explicitOffset=0；analysis.status 仍为 unknown（不是相机验证），带保留源时刻及显示换算值。视图在无更优有效人工决定时映射为 capture_status=recorded，使用 analysis 的显示结果；管理页归入原始时间，前台明确标注 Immich 记录时间，自动到访日期排除此类。后续获得原片时间证据或来源时刻/位置变化时按既有签名机制刷新。
 
 后台时间列表的人工行程成员数按 asset 一次汇总再关联，不逐行执行两个相关子查询；计数与权限语义不变，避免复杂视图因高估成本触发昂贵 JIT 编译。
+
+## 0020 相机默认时区和镜头消歧（2026-11-30 本地候选）
+
+`gallery.camera_timezone`：没有自动初始化任何相机默认值，保存必须经过管理员预览及确认。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| camera_key | text PK，64 位十六进制 | make/model/serial 的既有摘要，不存原始序列号 |
+| source_zone | text nullable | 经服务验证的 IANA / UTC 偏移；null 表示已停用 |
+| version | bigint DEFAULT 1 | 设置乐观版本，保存时递增 |
+| updated_by | uuid FK | Gallery 管理员 |
+| updated_at | timestamptz | 设置更新时间 |
+
+admin 可读写设置，view_owner 可读；public/community 无表权限。设置事务使用 site 锁、规则版本和预览 SHA-256 校验，包括来源签名、原分析、人工决定及新分析。审计为 `capture.camera-default`。默认值只解释缺少显式偏移和 GPS UTC 的真实相机钟表；已有可靠依据、冲突、Immich 记录回退和任何历史人工决定不由默认值覆盖。无地点时保留钟表值，显示相机默认偏移和拍摄地时区未知。后台全量/单张读取复用设置；停用重新分析，保留原证据及人工确认。
+
+`defaulted` 只有当前设置仍匹配 analysis.sourceZone 时才由视图生效，来源签名和人工优先保护保持不变。前台明确标注“按相机默认时区”，不能标为从 EXIF 验证的时区。设置重新分析递增证据 version，但不改 collected_at、fingerprint 或 correction。
+
+镜头消歧与时间字段分开：只读采集器可提供候选及明确 Lens/LensModel，服务唯一匹配完整候选后保存 lens_evidence。旧采集器不提供 lens 时保留原有效记录；新输入不能匹配则清空。`resolve_public_lens` 是不读表的纯函数，仅在当前已发布镜头字符串等于 sourceModel 时替换；隐藏 EXIF 仍返回 null。函数无 SECURITY DEFINER，既有及后建 community 角色都通过配套角色脚本获得执行权。正常发布快照、原片及 Immich 元数据不更新。

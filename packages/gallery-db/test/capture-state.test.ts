@@ -25,7 +25,7 @@ test('stale and active reads are updating; errors are distinct and allow retry',
 });
 test('public labels distinguish original clocks, active updating, and a genuine conflict',()=>{
   const p={localTakenAt:base.evidence!.clock,takenAt:null,timeZone:null};
-  assert.match(captureTime({...p,captureStatus:'unknown'}).value,/23:05:59（时区未知）/);
+  assert.match(captureTime({...p,captureStatus:'unknown'}).value,/23:05:59（相机时区未确认）/);
   assert.match(captureTime({...p,captureStatus:'stale'}).value,/正在更新拍摄时间/);
   assert.doesNotMatch(captureTime({...p,captureStatus:'stale'}).value,/核对/);
   assert.match(captureTime({...p,captureStatus:'conflict'}).value,/待核对/);

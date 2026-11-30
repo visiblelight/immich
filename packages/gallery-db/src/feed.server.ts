@@ -67,7 +67,7 @@ export async function publicPhotoFeed(
         const raw = exif?.focalLength;
         return {
           ...p,
-          places: (geo.byAsset.get(p.asset_id) ?? []).map((p) => p.id),
+          places: [...(geo.byAsset.get(p.asset_id) ?? []).map((p) => p.id), ...(filters.place && geo.legacyByAsset.get(p.asset_id)?.includes(filters.place) ? [filters.place] : [])],
           camera: equipmentKey(camera),
           cameraName: camera,
           lens: equipmentKey(lens),

@@ -5,6 +5,7 @@ import { sql, type Kysely } from 'kysely';
 import { adminCaptureTimes, importCaptureEvidence, reviewCaptureTimes } from '../../src/capture.server.ts';
 import { requestCaptureRefresh, claimCaptureRefresh, finishCaptureRefresh } from '../../src/capture-refresh.server.ts';
 import { publicCatalog, publicPhotoFeed, visitedSnapshot } from '../../src/index.server.ts';
+import {reviewCameraTimezone} from '../../src/camera-timezone.server.ts';
 import {captureTime, captureReviewState, evidenceDate} from '@gallery/core';
 export async function captureTimes(
   db: Kysely<unknown>,
@@ -340,6 +341,47 @@ export async function captureTimes(
   await owner.query(`UPDATE public.asset SET "fileCreatedAt"="fileCreatedAt"+interval '1 second' WHERE id=$1`,[assets[2]]);
   await importCaptureEvidence(db,{schemaVersion:1,photos:[cohortItems[0]]});
   assert.equal((await stateOf(id)).capture_status,'conflict','a stale peer cannot prove the source timezone');
+
+  // Gallery-only lens enrichment and an explicitly configured camera default.
+  const ambiguous='Canon EF 24-70mm f/2.8L II USM or Sigma 24-70mm f/2.8 DG OS HSM | A';
+  await owner.query('DELETE FROM gallery.capture_correction WHERE asset_id=ANY($1::uuid[])',[[id,sony]]);
+  await owner.query('UPDATE public.asset_exif SET "lensModel"=$2 WHERE "assetId"=$1',[id,ambiguous]);
+  await owner.query(`UPDATE gallery.photo_release SET public_exif=jsonb_build_object('lensModel',$2::text) WHERE immich_asset_id=$1`,[id,ambiguous]);
+  await owner.query(`UPDATE gallery.album_release_photo SET public_exif=jsonb_build_object('lensModel',$2::text) WHERE immich_asset_id=$1`,[id,ambiguous]);
+  const cameraKey='c'.repeat(64);
+  const missing={...base,cameraKey,clock:'2013-12-31T16:54:17.000Z',gpsUtc:null,gpsStatus:null,destinationZone:'Asia/Shanghai'};
+  const cameraReport={schemaVersion:1,photos:[
+    {assetId:id,sourceSignature:(await selection()).sourceSignature,evidence:missing,lens:{sourceModel:ambiguous,explicitModels:['EF24-70mm f/2.8L II USM']}},
+    {assetId:sony,sourceSignature:(await selection(sony)).sourceSignature,evidence:missing}
+  ]};
+  await importCaptureEvidence(db,cameraReport);
+  await reviewCaptureTimes(db,user,{mode:'manual',sourceZone:'UTC+08:00',items:[await selection(sony)]},true);
+  const beforeDefault=await snapshot(),manualVersion=(await selection(sony)).correctionVersion,fingerprint=(await stateOf(id)).fingerprint;
+  const rule={cameraKey,sourceZone:'UTC+08:00',version:'0'};
+  const defaultPreview=await reviewCameraTimezone(db,user,rule);
+  assert.equal(defaultPreview.changed,1);assert.equal(defaultPreview.protected,1);
+  await assert.rejects(reviewCameraTimezone(db,user,{...rule,token:'invalid'},true),/重新预览/);
+  await reviewCameraTimezone(db,user,{...rule,token:defaultPreview.token},true);
+  assert.equal((await stateOf(id)).capture_status,'defaulted');
+  assert.equal((await stateOf(id)).effective_local_at,missing.clock);
+  assert.equal((await stateOf(id)).effective_taken_at,'2013-12-31T08:54:17.000Z');
+  assert.equal((await stateOf(id)).fingerprint,fingerprint);
+  assert.equal((await stateOf(sony)).capture_status,'confirmed');assert.equal((await selection(sony)).correctionVersion,manualVersion);
+  const enriched=(await publicCatalog(pub,albumSlug)).active!.photos.find(p=>p.id===fixed.id)!;
+  assert.equal(enriched.exif,null,'lens enrichment must not expose hidden EXIF');
+  await owner.query('UPDATE gallery.album_release SET show_exif=true WHERE id=(SELECT current_release_id FROM gallery.album WHERE slug=$1)',[albumSlug]);
+  const visibleLens=(await publicCatalog(pub,albumSlug)).active!.photos.find(p=>p.id===fixed.id)!;
+  assert.equal(visibleLens.exif?.lensModel,'Canon EF 24-70mm f/2.8L II USM');
+  assert.equal(enriched.captureStatus,'defaulted');
+  assert.equal((await importCaptureEvidence(db,cameraReport)).unchanged,2,'background import retains the camera default without invalidating manual decisions');
+  await assert.rejects(reviewCameraTimezone(db,user,{...rule,token:defaultPreview.token},true),/设置已变化/);
+  const remove={cameraKey,sourceZone:null,version:'1'};
+  const removing=await reviewCameraTimezone(db,user,remove);
+  await reviewCameraTimezone(db,user,{...remove,token:removing.token},true);
+  assert.equal((await stateOf(id)).capture_status,'unknown');assert.equal((await stateOf(id)).effective_zone,'Asia/Shanghai','known destination is retained separately from an unconfirmed camera clock');
+  assert.equal((await stateOf(sony)).capture_status,'confirmed');assert.equal(await snapshot(),beforeDefault);
+  await assert.rejects(sql`SELECT * FROM gallery.camera_timezone`.execute(pub),/permission denied/);
+  await assert.rejects(sql`SELECT lens_evidence FROM gallery.capture_evidence`.execute(pub),/permission denied/);
 
   await owner.query('UPDATE public.asset SET "isOffline"=true WHERE id=$1', [id]);
   await assert.rejects(requestCaptureRefresh(db,user,{assets:[id]}),/来源/);

@@ -3,7 +3,7 @@ import { offsetZone, validCaptureZone } from './capture-evidence.ts';
 
 /** Only derive a camera offset after its instant has been explicitly verified/confirmed. */
 export function confirmedCameraZone(photo: Pick<DisplayPhoto, 'localTakenAt' | 'takenAt' | 'timeZone' | 'captureStatus'>) {
-  if (photo.timeZone || !['verified', 'confirmed'].includes(photo.captureStatus ?? '') || !photo.localTakenAt || !photo.takenAt) return null;
+  if (photo.timeZone || !['verified', 'confirmed', 'defaulted'].includes(photo.captureStatus ?? '') || !photo.localTakenAt || !photo.takenAt) return null;
   const offset = (Date.parse(photo.localTakenAt) - Date.parse(photo.takenAt)) / 60000;
   return Number.isInteger(offset) && offset >= -720 && offset <= 840 ? offsetZone(offset) : null;
 }
@@ -31,9 +31,13 @@ export function captureTime(
   if (photo.captureStatus === 'stale')
     return { label: '拍摄时间', value: `${value}（正在更新拍摄时间）` };
   if (photo.captureStatus === 'unknown')
-    return { label: '相机记录时间', value: `${value}（时区未知）` };
+    return { label: '相机记录时间', value: `${value}（相机时区未确认）${known ? ' · 拍摄地 ' + zone : ''}` };
   if (photo.captureStatus && ['suggested', 'conflict'].includes(photo.captureStatus))
     return { label: '相机记录时间', value: `${value}（时区待核对）` };
+  if (photo.captureStatus === 'defaulted') {
+    const displayZone = known ? zone : confirmedCameraZone(photo);
+    return {label: known ? '当地拍摄时间' : '相机时间', value: `${value}${displayZone ? ' · '+displayZone : ''}（按相机默认时区${known ? '' : '；拍摄地时区未知'}）`};
+  }
   if (photo.captureStatus && ['verified', 'confirmed'].includes(photo.captureStatus) && !known) {
     const cameraZone = confirmedCameraZone(photo);
     return { label: '相机时间', value: `${value}${cameraZone ? ' · ' + cameraZone : ''}（拍摄地时区未知）` };

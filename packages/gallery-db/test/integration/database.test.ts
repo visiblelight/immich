@@ -199,6 +199,7 @@ test('Gallery on real PostgreSQL 14 with actual runtime logins', async (t) => {
           '0017',
           '0018',
           '0019',
+          '0020',
         ]);
         assert.deepEqual(await migrate(migrator), []);
         await assert.rejects(migrate(admin), /require gallery_migrator/);
@@ -208,7 +209,7 @@ test('Gallery on real PostgreSQL 14 with actual runtime logins', async (t) => {
               "SELECT count(*) FROM information_schema.tables WHERE table_schema='gallery' AND table_type='BASE TABLE'",
             )
           ).rows[0].count,
-          '45',
+          '46',
         );
       },
     );
@@ -432,8 +433,15 @@ test('Gallery on real PostgreSQL 14 with actual runtime logins', async (t) => {
       );
       return;
     }
-    if (process.env.GALLERY_TEST_FOCUS === 'capture') {
+    if (['capture','metadata'].includes(process.env.GALLERY_TEST_FOCUS ?? '')) {
       await admin.query("INSERT INTO gallery.site(id,name) VALUES(1,'Capture test')");
+      if (process.env.GALLERY_TEST_FOCUS === 'metadata') {
+        await t.test('places, administrative boundaries and legacy filter links', async()=>{
+          const placeAssets=[randomUUID(),randomUUID(),randomUUID()];
+          for(const asset of placeAssets)await sourceAsset(asset,ids.owner);
+          await placesAndFilters(adminDb,publicDb,owner,ids.user,placeAssets,mediaRoot);
+        });
+      }
     await t.test('capture evidence, atomic confirmation, stale source, rollback and publication boundaries', async()=>{
       const captureAssets=[randomUUID(),randomUUID(),randomUUID()];
       for(const asset of captureAssets)await sourceAsset(asset,ids.owner);
