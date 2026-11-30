@@ -1,6 +1,6 @@
 # Gallery 开发基线与文档入口
 
-最后整理：2026-11-30。Gallery 已在生产运行，包含相册/照片组、文章、地图与到访、邮箱用户/评论/点赞、作者元数据及拍摄时间核对等功能。最近已核实生产应用为 `488129657`，数据库迁移至 `0019`；0020 镜头与相机默认时区为本地候选，尚未发布。版本和服务状态的核对证据见[当前状态](handoff/current-state.md)。
+最后整理：2026-11-30。Gallery 已在生产运行，包含相册/照片组、文章、地图与到访、邮箱用户/评论/点赞、作者元数据及拍摄时间核对等功能。最近已核实生产应用为 `a0c655357`，数据库迁移至 `0020`；镜头、市县归属和显式相机默认时区已发布。版本和服务状态的核对证据见[当前状态](handoff/current-state.md)。
 
 **换电脑、换 agent 或缺失聊天记录时，从[接手入口](handoff/README.md)开始。** 仅克隆 Git 不会恢复真实数据库、媒体、私有配置和未提交修改，详见[本地迁移清单](handoff/local-and-transfer.md)。
 
@@ -26,7 +26,7 @@ Gallery 是独立的摄影相册与游记展示平台。Immich 集中管理原�
 | 文档 | 阅读目的 |
 |---|---|
 | [照片信息 ADR 0031](decisions/0031-camera-metadata-and-china-divisions.md) | 明确镜头文本、中国市县边界与显式相机默认时区 |
-| [照片信息本地交付](delivery/photo-metadata.md) | 本地真实副本、隔离数据库验证及未来配套发布要求 |
+| [照片信息交付](delivery/photo-metadata.md) | 本地真实副本、隔离数据库验证、生产发布及回退边界 |
 | [同名城镇 ADR 0030](decisions/0030-namesake-place-resolution.md) | 同名候选消歧、保留省州与安全降级 |
 | [同名城镇交付](delivery/namesake-places.md) | 真实数据回放、本地预览与生产验收 |
 | [Immich v3.4.2 预评估](delivery/immich-v3.4.2-assessment.md) | 官方迁移与工具链差异；尚未升级 |
